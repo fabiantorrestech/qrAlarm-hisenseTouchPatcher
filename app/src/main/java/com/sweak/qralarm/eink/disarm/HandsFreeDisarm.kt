@@ -1,0 +1,93 @@
+package com.sweak.qralarm.eink.disarm
+
+import androidx.compose.runtime.staticCompositionLocalOf
+import com.sweak.qralarm.eink.beacon.BeaconConfig
+import com.sweak.qralarm.eink.beacon.BeaconProximity
+import com.sweak.qralarm.eink.beacon.BeaconScanner
+import com.sweak.qralarm.eink.beacon.RssiWindow
+import com.sweak.qralarm.eink.headset.HeadsetPlugDetector
+import com.sweak.qralarm.eink.settings.EInkSettingsRepository
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
+import javax.inject.Inject
+
+/** Text shown on the ringing screen listing the hands-free ways to stop the alarm. */
+val LocalHandsFreeHint = staticCompositionLocalOf<String?> { null }
+
+/**
+ * Stops a ringing alarm without touching the screen: by holding the device against the paired
+ * BLE beacon, or by plugging in wired headphones kept in another room.
+ */
+class HandsFreeDisarm @Inject constructor(
+    private val settings: EInkSettingsRepository,
+    private val beaconScanner: BeaconScanner,
+    private val headsetPlugDetector: HeadsetPlugDetector
+) {
+    enum class Method { Beacon, Headphones }
+
+    suspend fun availableMethods(): Set<Method> {
+        val methods = mutableSetOf<Method>()
+        if (settings.isBeaconDisarmEnabled.first() &&
+            settings.beaconConfig.first() != null &&
+            beaconScanner.isReady()
+        ) {
+            methods += Method.Beacon
+        }
+        if (settings.isHeadphoneDisarmEnabled.first() &&
+            headsetPlugDetector.connectedWiredDeviceIds().isEmpty()
+        ) {
+            methods += Method.Headphones
+        }
+        return methods
+    }
+
+    /** Suspends until one of the available methods fires; never returns if none is available. */
+    suspend fun awaitDisarm(): Method {
+        val methods = availableMethods()
+        val beaconConfig = settings.beaconConfig.first()
+
+        val flows = buildList {
+            if (Method.Beacon in methods && beaconConfig != null) {
+                add(beaconTouches(beaconConfig).map { Method.Beacon })
+            }
+            if (Method.Headphones in methods) {
+                add(headsetPlugDetector.plugIns().map { Method.Headphones })
+            }
+        }
+
+        if (flows.isEmpty()) awaitCancellation()
+
+        return merge(*flows.toTypedArray()).first()
+    }
+
+    fun beaconTouches(config: BeaconConfig): Flow<Unit> = flow {
+        val window = RssiWindow(BeaconProximity.WINDOW_MILLIS)
+        val onlyAddress = if (config.key.startsWith("mac:")) config.address else null
+
+        beaconScanner.scan(onlyAddress = onlyAddress).collect { sample ->
+            if (sample.key == config.key) {
+                window.add(sample.elapsedMillis, sample.rssi)
+                if (BeaconProximity.isTouching(window, config.thresholdRssi)) emit(Unit)
+            }
+        }
+    }.catch {
+        // Bluetooth turned off or the scan failed: the code sheet still works.
+        awaitCancellation()
+    }
+
+    companion object {
+        fun hintFor(methods: Set<Method>): String? {
+            if (methods.isEmpty()) return null
+            val parts = buildList {
+                if (Method.Beacon in methods) add("hold this device on your beacon")
+                if (Method.Headphones in methods) add("plug in your earbuds")
+            }
+            return "Hands-free: " + parts.joinToString(" or ")
+        }
+    }
+}

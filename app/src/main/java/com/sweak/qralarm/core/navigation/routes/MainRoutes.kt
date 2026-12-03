@@ -47,3 +47,6 @@ data object CodesManagementRoute : NavKey
 
 @Serializable
 data object BackupRoute : NavKey
+
+@Serializable
+data object EInkSetupRoute : NavKey

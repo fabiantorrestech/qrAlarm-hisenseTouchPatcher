@@ -33,6 +33,7 @@ import com.sweak.qralarm.core.designsystem.theme.BlueZodiac
 import com.sweak.qralarm.core.designsystem.theme.Jacarta
 import com.sweak.qralarm.core.designsystem.theme.QRAlarmTheme
 import com.sweak.qralarm.core.designsystem.theme.isQRAlarmTheme
+import com.sweak.qralarm.eink.EInkFork
 import com.sweak.qralarm.features.menu.components.MenuEntry
 
 @Composable
@@ -43,7 +44,8 @@ fun MenuScreen(
     onQRAlarmProClicked: () -> Unit,
     onCodesManagementClicked: () -> Unit,
     onThemeClicked: () -> Unit,
-    onBackupClicked: () -> Unit
+    onBackupClicked: () -> Unit,
+    onEInkSetupClicked: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val resources = LocalResources.current
@@ -94,6 +96,7 @@ fun MenuScreen(
                 is MenuScreenUserEvent.OnCodesManagementClicked -> onCodesManagementClicked()
                 is MenuScreenUserEvent.OnThemeClicked -> onThemeClicked()
                 is MenuScreenUserEvent.OnBackupClicked -> onBackupClicked()
+                is MenuScreenUserEvent.OnEInkSetupClicked -> onEInkSetupClicked()
                 is MenuScreenUserEvent.GoToApplicationSettingsClicked -> {
                     context.startActivity(
                         Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
@@ -152,24 +155,28 @@ fun MenuScreenContent(
                     .fillMaxWidth()
             ) {
                 MenuEntry(
+                    title = "E-ink device setup: code sheet, beacon, Shizuku",
+                    onClick = { onEvent(MenuScreenUserEvent.OnEInkSetupClicked) }
+                )
+
+                MenuEntry(
                     title = stringResource(R.string.optimization_guide),
                     onClick = { onEvent(MenuScreenUserEvent.OnOptimizationGuideClicked) }
                 )
 
-                MenuEntry(
-                    title = stringResource(R.string.codes_management),
-                    onClick = { onEvent(MenuScreenUserEvent.OnCodesManagementClicked) }
-                )
+                // QR codes need a camera, which the Hisense Touch Lite doesn't have:
+                if (EInkFork.USES_CAMERA) {
+                    MenuEntry(
+                        title = stringResource(R.string.codes_management),
+                        onClick = { onEvent(MenuScreenUserEvent.OnCodesManagementClicked) }
+                    )
+                }
 
                 MenuEntry(
                     title = stringResource(R.string.emergency_task),
                     onClick = { onEvent(MenuScreenUserEvent.OnEmergencyTaskSettingsClicked) }
                 )
 
-                MenuEntry(
-                    title = stringResource(R.string.qralarm_pro),
-                    onClick = { onEvent(MenuScreenUserEvent.OnQRAlarmProClicked) }
-                )
 
                 MenuEntry(
                     title = stringResource(R.string.rate_qralarm),
@@ -181,10 +188,6 @@ fun MenuScreenContent(
                     onClick = { onEvent(MenuScreenUserEvent.OnContactSupportClicked) }
                 )
 
-                MenuEntry(
-                    title = stringResource(R.string.theme),
-                    onClick = { onEvent(MenuScreenUserEvent.OnThemeClicked) }
-                )
 
                 MenuEntry(
                     title = stringResource(R.string.backup),

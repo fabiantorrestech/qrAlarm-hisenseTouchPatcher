@@ -3,8 +3,6 @@ package com.sweak.qralarm.alarm.navigation
 import android.os.SystemClock
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -16,6 +14,8 @@ import com.sweak.qralarm.core.navigation.routes.AlarmRoute
 import com.sweak.qralarm.core.navigation.routes.DisableAlarmScannerRoute
 import com.sweak.qralarm.core.navigation.routes.EmergencyRoute
 import com.sweak.qralarm.core.navigation.toEntries
+import com.sweak.qralarm.eink.EInkFork
+import com.sweak.qralarm.eink.challenge.CodeChallengeScreen
 import com.sweak.qralarm.features.alarm.AlarmScreen
 import com.sweak.qralarm.features.disable_alarm_scanner.DisableAlarmScannerScreen
 import com.sweak.qralarm.features.emergency.task.EmergencyScreen
@@ -55,12 +55,24 @@ fun AlarmNavContent(
         }
 
         entry<DisableAlarmScannerRoute> { route ->
-            DisableAlarmScannerScreen(
-                idOfAlarm = route.idOfAlarm,
-                isDisablingBeforeAlarmFired = route.isDisablingBeforeAlarmFired,
-                onAlarmDisabled = onAlarmDisabledWithCode,
-                onCloseClicked = onCloseClicked
-            )
+            if (EInkFork.USES_CAMERA) {
+                DisableAlarmScannerScreen(
+                    idOfAlarm = route.idOfAlarm,
+                    isDisablingBeforeAlarmFired = route.isDisablingBeforeAlarmFired,
+                    onAlarmDisabled = onAlarmDisabledWithCode,
+                    onCloseClicked = onCloseClicked
+                )
+            } else {
+                CodeChallengeScreen(
+                    idOfAlarm = route.idOfAlarm,
+                    isDisablingBeforeAlarmFired = route.isDisablingBeforeAlarmFired,
+                    onAlarmDisabled = onAlarmDisabledWithCode,
+                    onCloseClicked = onCloseClicked,
+                    onEmergencyClicked = {
+                        navigator.navigate(EmergencyRoute(idOfAlarmToCancel = route.idOfAlarm))
+                    }
+                )
+            }
         }
 
         entry<EmergencyRoute> { route ->
@@ -77,9 +89,10 @@ fun AlarmNavContent(
             entryProvider = { alarmEntryProvider(it) }
         ),
         onBack = { navigator.goBack() },
-        transitionSpec = { fadeIn() togetherWith ExitTransition.None },
-        popTransitionSpec = { EnterTransition.None togetherWith fadeOut() },
-        predictivePopTransitionSpec = { EnterTransition.None togetherWith fadeOut() }
+        // E-ink: no fades.
+        transitionSpec = { EnterTransition.None togetherWith ExitTransition.None },
+        popTransitionSpec = { EnterTransition.None togetherWith ExitTransition.None },
+        predictivePopTransitionSpec = { EnterTransition.None togetherWith ExitTransition.None }
     )
 }
 

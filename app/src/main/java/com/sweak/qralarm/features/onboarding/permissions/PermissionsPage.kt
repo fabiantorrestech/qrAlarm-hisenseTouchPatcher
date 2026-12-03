@@ -43,6 +43,7 @@ import com.sweak.qralarm.core.designsystem.theme.space
 import com.sweak.qralarm.core.ui.compose_util.OnResume
 import com.sweak.qralarm.features.onboarding.permissions.components.PermissionCard
 import com.sweak.qralarm.features.onboarding.permissions.util.PermissionsPagePermissionKey
+import com.sweak.qralarm.eink.EInkFork
 
 @OptIn(ExperimentalPermissionsApi::class)
 @SuppressLint("BatteryLife")
@@ -79,7 +80,8 @@ fun PermissionsPage(
     ) {
         viewModel.onEvent(
             PermissionsPageUserEvent.PermissionsUpdated(
-                cameraPermissionGranted = cameraPermissionState.status.isGranted,
+                cameraPermissionGranted =
+                    !EInkFork.USES_CAMERA || cameraPermissionState.status.isGranted,
                 notificationsPermissionGranted = notificationsPermissionState.status.isGranted
             )
         )
@@ -211,16 +213,18 @@ private fun PermissionsPageContent(
         )
 
         Card(modifier = Modifier.fillMaxWidth()) {
-            PermissionCard(
-                icon = QRAlarmIcons.Camera,
-                iconContentDescription = stringResource(R.string.content_description_camera_icon),
-                title = stringResource(R.string.camera),
-                subtitle = stringResource(R.string.camera_usage),
-                isGranted = state.cameraPermissionGranted,
-                isClickable = !state.cameraPermissionGranted,
-                onClick = { onEvent(PermissionsPageUserEvent.CameraPermissionClicked) },
-                showDivider = true
-            )
+            if (EInkFork.USES_CAMERA) {
+                PermissionCard(
+                    icon = QRAlarmIcons.Camera,
+                    iconContentDescription = stringResource(R.string.content_description_camera_icon),
+                    title = stringResource(R.string.camera),
+                    subtitle = stringResource(R.string.camera_usage),
+                    isGranted = state.cameraPermissionGranted,
+                    isClickable = !state.cameraPermissionGranted,
+                    onClick = { onEvent(PermissionsPageUserEvent.CameraPermissionClicked) },
+                    showDivider = true
+                )
+            }
 
             if (state.alarmsPermissionVisible) {
                 PermissionCard(

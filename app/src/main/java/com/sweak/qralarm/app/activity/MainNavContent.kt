@@ -2,8 +2,6 @@ package com.sweak.qralarm.app.activity
 
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.runtime.Composable
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -19,6 +17,7 @@ import com.sweak.qralarm.core.navigation.routes.BackupRoute
 import com.sweak.qralarm.core.navigation.routes.CodesManagementRoute
 import com.sweak.qralarm.core.navigation.routes.CustomCodeScannerRoute
 import com.sweak.qralarm.core.navigation.routes.DisableAlarmScannerRoute
+import com.sweak.qralarm.core.navigation.routes.EInkSetupRoute
 import com.sweak.qralarm.core.navigation.routes.EmergencyRoute
 import com.sweak.qralarm.core.navigation.routes.EmergencySettingsRoute
 import com.sweak.qralarm.core.navigation.routes.EmergencyTaskPreviewRoute
@@ -30,6 +29,9 @@ import com.sweak.qralarm.core.navigation.routes.QRAlarmProRoute
 import com.sweak.qralarm.core.navigation.routes.SpecialAlarmSettingsRoute
 import com.sweak.qralarm.core.navigation.routes.ThemeRoute
 import com.sweak.qralarm.core.navigation.toEntries
+import com.sweak.qralarm.eink.EInkFork
+import com.sweak.qralarm.eink.challenge.CodeChallengeScreen
+import com.sweak.qralarm.eink.setup.EInkSetupScreen
 import com.sweak.qralarm.features.add_edit_alarm.AddEditAlarmFlowViewModel
 import com.sweak.qralarm.features.add_edit_alarm.destinations.add_edit.AddEditAlarmScreen
 import com.sweak.qralarm.features.add_edit_alarm.destinations.add_edit.AddEditAlarmViewModel
@@ -155,11 +157,29 @@ fun MainNavContent(
         }
 
         entry<DisableAlarmScannerRoute> { route ->
-            DisableAlarmScannerScreen(
-                idOfAlarm = route.idOfAlarm,
-                isDisablingBeforeAlarmFired = route.isDisablingBeforeAlarmFired,
-                onAlarmDisabled = { _ -> navigator.goBack() },
-                onCloseClicked = { navigator.goBack() }
+            if (EInkFork.USES_CAMERA) {
+                DisableAlarmScannerScreen(
+                    idOfAlarm = route.idOfAlarm,
+                    isDisablingBeforeAlarmFired = route.isDisablingBeforeAlarmFired,
+                    onAlarmDisabled = { _ -> navigator.goBack() },
+                    onCloseClicked = { navigator.goBack() }
+                )
+            } else {
+                CodeChallengeScreen(
+                    idOfAlarm = route.idOfAlarm,
+                    isDisablingBeforeAlarmFired = route.isDisablingBeforeAlarmFired,
+                    onAlarmDisabled = { _ -> navigator.goBack() },
+                    onCloseClicked = { navigator.goBack() }
+                )
+            }
+        }
+
+        entry<EInkSetupRoute> {
+            EInkSetupScreen(
+                onBackClicked = { navigator.goBack() },
+                onOptimizationGuideClicked = {
+                    navigator.navigate(OptimizationRoute(isLaunchedFromMenu = true))
+                }
             )
         }
 
@@ -173,7 +193,8 @@ fun MainNavContent(
                 onQRAlarmProClicked = { navigator.navigate(QRAlarmProRoute) },
                 onCodesManagementClicked = { navigator.navigate(CodesManagementRoute) },
                 onThemeClicked = { navigator.navigate(ThemeRoute) },
-                onBackupClicked = { navigator.navigate(BackupRoute) }
+                onBackupClicked = { navigator.navigate(BackupRoute) },
+                onEInkSetupClicked = { navigator.navigate(EInkSetupRoute) }
             )
         }
 
@@ -239,9 +260,10 @@ fun MainNavContent(
             entryProvider = { key -> mainEntryProvider(key) }
         ),
         onBack = { navigator.goBack() },
-        transitionSpec = { fadeIn() togetherWith ExitTransition.None },
-        popTransitionSpec = { EnterTransition.None togetherWith fadeOut() },
-        predictivePopTransitionSpec = { EnterTransition.None togetherWith fadeOut() }
+        // E-ink: no fades, every frame of an animation is a slow, ghosting refresh.
+        transitionSpec = { EnterTransition.None togetherWith ExitTransition.None },
+        popTransitionSpec = { EnterTransition.None togetherWith ExitTransition.None },
+        predictivePopTransitionSpec = { EnterTransition.None togetherWith ExitTransition.None }
     )
 }
 

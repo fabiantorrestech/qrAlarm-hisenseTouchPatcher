@@ -19,3 +19,8 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+# E-ink fork: Shizuku starts this class by name in its own process, so R8 must not rename or
+# remove it (or its AIDL stub).
+-keep class com.sweak.qralarm.eink.shizuku.ShellUserService { *; }
+-keep class com.sweak.qralarm.eink.shizuku.IShellService { *; }
+-keep class com.sweak.qralarm.eink.shizuku.IShellService$* { *; }

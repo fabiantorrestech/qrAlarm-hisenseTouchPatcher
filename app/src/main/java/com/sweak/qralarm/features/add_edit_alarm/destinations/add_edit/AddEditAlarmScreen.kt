@@ -98,6 +98,7 @@ import com.sweak.qralarm.features.add_edit_alarm.destinations.add_edit.component
 import com.sweak.qralarm.features.add_edit_alarm.destinations.add_edit.components.QRAlarmTimePicker
 import com.sweak.qralarm.features.add_edit_alarm.model.AlarmDraft
 import com.sweak.qralarm.features.alarm.components.TimeTickReceiver
+import com.sweak.qralarm.eink.EInkFork
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
@@ -591,7 +592,25 @@ private fun AddEditAlarmScreenContent(
                             compactHeight = true
                         )
 
-                        AnimatedVisibility(visible = state.draft.isCodeEnabled) {
+                        // E-ink fork: no camera, so no QR codes to assign. The alarm is stopped
+                        // with the printed code sheet, or hands-free (Menu → E-ink device setup).
+                        if (!EInkFork.USES_CAMERA && state.draft.isCodeEnabled) {
+                            Text(
+                                text = "Stop it by typing the code from a random cell of your " +
+                                        "printed code sheet, or hands-free with your beacon or " +
+                                        "earbuds if enabled in Menu → E-ink device setup.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.padding(
+                                    start = MaterialTheme.space.medium,
+                                    end = MaterialTheme.space.medium,
+                                    bottom = MaterialTheme.space.medium
+                                )
+                            )
+                        }
+
+                        AnimatedVisibility(
+                            visible = state.draft.isCodeEnabled && EInkFork.USES_CAMERA
+                        ) {
                             Column {
                                 HorizontalDivider(
                                     thickness = 1.dp,

@@ -50,6 +50,7 @@ import com.sweak.qralarm.core.ui.compose_util.OnResume
 import com.sweak.qralarm.core.ui.compose_util.UiText
 import com.sweak.qralarm.core.ui.compose_util.rememberAlarmPermissionsRequester
 import com.sweak.qralarm.core.ui.getTimeString
+import com.sweak.qralarm.eink.disarm.LocalHandsFreeHint
 import com.sweak.qralarm.features.alarm.components.TimeTickReceiver
 
 @Composable
@@ -209,6 +210,19 @@ private fun AlarmScreenContent(
                                     vertical = MaterialTheme.space.mediumLarge,
                                     horizontal = MaterialTheme.space.xxLarge
                                 )
+                        )
+                    }
+
+                    LocalHandsFreeHint.current?.let { hint ->
+                        Text(
+                            text = hint,
+                            style = MaterialTheme.typography.titleMedium,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(
+                                top = MaterialTheme.space.medium,
+                                start = MaterialTheme.space.medium,
+                                end = MaterialTheme.space.medium
+                            )
                         )
                     }
 

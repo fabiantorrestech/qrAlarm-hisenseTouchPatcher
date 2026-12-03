@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import com.sweak.qralarm.core.domain.alarm.RescheduleAlarms
+import com.sweak.qralarm.eink.guard.AlarmGuard
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -18,6 +19,9 @@ class AlarmReschedulingReceiver : BroadcastReceiver() {
 
     @Inject
     lateinit var rescheduleAlarms: RescheduleAlarms
+
+    @Inject
+    lateinit var alarmGuard: AlarmGuard
 
     private val intentActionsToFilter = listOf(
         "android.intent.action.BOOT_COMPLETED",
@@ -39,6 +43,8 @@ class AlarmReschedulingReceiver : BroadcastReceiver() {
             receiverScope.launch {
                 try {
                     rescheduleAlarms()
+                    // E-ink fork: start the guard right after boot (an allowed FGS start).
+                    alarmGuard.sync()
                 } finally {
                     pendingResult.finish()
                 }

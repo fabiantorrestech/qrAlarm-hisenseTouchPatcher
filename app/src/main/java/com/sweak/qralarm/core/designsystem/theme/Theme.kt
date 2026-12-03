@@ -6,6 +6,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.ReadOnlyComposable
@@ -28,6 +29,53 @@ private val QRAlarmTheme = darkColorScheme(
     onError = Color.White
 )
 
+/**
+ * E-ink fork: pure black on white. No gradients, tonal surfaces or greys that dither into mush on
+ * an e-paper panel. Screens branch on [isQRAlarmTheme] for the purple gradient look, so this
+ * scheme is used with that flag off and every screen falls back to plain Material surfaces.
+ */
+private val EInkColorScheme = lightColorScheme(
+    primary = Color.Black,
+    onPrimary = Color.White,
+    primaryContainer = Color.White,
+    onPrimaryContainer = Color.Black,
+    secondary = Color.Black,
+    onSecondary = Color.White,
+    secondaryContainer = Color.White,
+    onSecondaryContainer = Color.Black,
+    tertiary = Color.Black,
+    onTertiary = Color.White,
+    tertiaryContainer = Color.White,
+    onTertiaryContainer = Color.Black,
+    background = Color.White,
+    onBackground = Color.Black,
+    surface = Color.White,
+    onSurface = Color.Black,
+    surfaceVariant = Color.White,
+    onSurfaceVariant = Color.Black,
+    surfaceTint = Color.White,
+    inverseSurface = Color.Black,
+    inverseOnSurface = Color.White,
+    inversePrimary = Color.White,
+    outline = Color.Black,
+    outlineVariant = Color.Black,
+    scrim = Color.Black,
+    surfaceBright = Color.White,
+    surfaceDim = Color.White,
+    surfaceContainer = Color.White,
+    surfaceContainerHigh = Color.White,
+    surfaceContainerHighest = Color.White,
+    surfaceContainerLow = Color.White,
+    surfaceContainerLowest = Color.White,
+    error = Color.Black,
+    onError = Color.White,
+    errorContainer = Color.White,
+    onErrorContainer = Color.Black
+)
+
+/** This fork always renders the e-ink scheme; the stored theme choice is ignored. */
+const val IS_EINK_THEME_FORCED = true
+
 val LocalIsQRAlarmTheme = compositionLocalOf { false }
 
 val MaterialTheme.isQRAlarmTheme: Boolean
@@ -40,14 +88,16 @@ fun QRAlarmTheme(
     theme: Theme = Theme.Default,
     content: @Composable () -> Unit
 ) {
-    val isUsingQRAlarmTheme = theme is Theme.Default
+    val isUsingQRAlarmTheme = !IS_EINK_THEME_FORCED && theme is Theme.Default
 
     CompositionLocalProvider(
         LocalSpace provides Space(),
         LocalIsQRAlarmTheme provides isUsingQRAlarmTheme
     ) {
         val colorScheme =
-            if (theme is Theme.Dynamic && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            if (IS_EINK_THEME_FORCED) {
+                EInkColorScheme
+            } else if (theme is Theme.Dynamic && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 val darkTheme = isSystemInDarkTheme()
                 val context = LocalContext.current
                 if (darkTheme) {

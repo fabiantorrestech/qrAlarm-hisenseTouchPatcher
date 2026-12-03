@@ -21,6 +21,7 @@ import com.google.accompanist.permissions.rememberPermissionState
 import com.google.accompanist.permissions.shouldShowRationale
 import com.sweak.qralarm.R
 import com.sweak.qralarm.core.ui.model.AlarmPermission
+import com.sweak.qralarm.eink.EInkFork
 
 @OptIn(ExperimentalPermissionsApi::class)
 @Stable
@@ -31,8 +32,9 @@ class AlarmPermissionsRequester internal constructor(
     private val onCameraRationaleRequired: State<() -> Unit>,
     private val onNotificationsRationaleRequired: State<(() -> Unit)?>
 ) {
+    // The e-ink fork never uses the camera (the device has none), so it never blocks on it:
     val isCameraPermissionGranted: Boolean
-        get() = cameraPermissionState.status.isGranted
+        get() = !EInkFork.USES_CAMERA || cameraPermissionState.status.isGranted
 
     val isNotificationsPermissionGranted: Boolean
         get() = notificationsPermissionState?.status?.isGranted ?: true

@@ -40,7 +40,7 @@
         <item quantity="one">%1$d × %2$d min</item>
         <item quantity="other">%1$d × %2$d min</item>
     </plurals>
-    <string name="app_name" translatable="false">QRAlarm</string>
+    <string name="app_name" translatable="false">QRAlarm E-Ink</string>
     <string name="welcome_title">Tomorrow\'s alarm shouldn\'t lose to last night.</string>
     <string name="welcome_subtitle">Most alarms only ask you to tap.\nQRAlarm makes you get up.</string>
     <string name="get_started">Get started</string>
@@ -76,7 +76,7 @@
     <string name="snooze">Snooze</string>
     <string name="ringtone">Ringtone</string>
     <string name="vibrations">Vibrations</string>
-    <string name="use_qr_bar_code">Use QR/Bar code</string>
+    <string name="use_qr_bar_code">Require code sheet to stop</string>
     <string name="assign_specific_code">Assign specific code</string>
     <string name="assign_specific_code_description">The alarm can be disabled with any code. Click below to assign your own QR or Bar code to be used to disable this alarm:</string>
     <string name="scan_your_own_code">Scan your own code</string>

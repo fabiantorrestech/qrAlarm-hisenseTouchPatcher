@@ -23,21 +23,33 @@ android {
     compileSdk = 37
     compileSdkMinor = 1
 
+    // Release signing comes from keystore.properties (local) or SIGNING_* environment variables
+    // (GitHub Actions). Without either, release builds are left unsigned instead of failing.
+    val signingStoreFile = keystoreProperties["storeFile"] as String?
+        ?: System.getenv("SIGNING_STORE_FILE")
+    val hasReleaseSigning = signingStoreFile != null && file(signingStoreFile).exists()
+
     signingConfigs {
-        create("release") {
-            keyAlias = keystoreProperties["keyAlias"] as String
-            keyPassword = keystoreProperties["keyPassword"] as String
-            storeFile = file(keystoreProperties["storeFile"] as String)
-            storePassword = keystoreProperties["storePassword"] as String
+        if (hasReleaseSigning) {
+            create("release") {
+                keyAlias = keystoreProperties["keyAlias"] as String?
+                    ?: System.getenv("SIGNING_KEY_ALIAS")
+                keyPassword = keystoreProperties["keyPassword"] as String?
+                    ?: System.getenv("SIGNING_KEY_PASSWORD")
+                storeFile = file(signingStoreFile!!)
+                storePassword = keystoreProperties["storePassword"] as String?
+                    ?: System.getenv("SIGNING_STORE_PASSWORD")
+            }
         }
     }
 
     defaultConfig {
-        applicationId = "com.sweak.qralarm"
+        // Separate id so this Hisense Touch Lite (e-ink) fork installs next to upstream QRAlarm:
+        applicationId = "com.sweak.qralarm.eink"
         minSdk = 26
         targetSdk = 37
         versionCode = 97
-        versionName = "2.11.8"
+        versionName = "2.11.8-eink.1"
 
         vectorDrawables {
             useSupportLibrary = true
@@ -52,7 +64,9 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            signingConfig = signingConfigs.getByName("release")
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
         debug {
             // Adds the en-XA (accented) and ar-XB (RTL) pseudolocales to the device language list
@@ -73,6 +87,7 @@ android {
         compose = true
         viewBinding = true
         buildConfig = true
+        aidl = true
     }
     packaging {
         resources {
@@ -134,6 +149,9 @@ dependencies {
     implementation(libs.androidx.glance.appwidget)
     implementation(libs.androidx.glance.material3)
     implementation(libs.androidx.work.runtime)
+
+    implementation(libs.shizuku.api)
+    implementation(libs.shizuku.provider)
 
     testImplementation(libs.junit)
     testImplementation(libs.test.parameter.injector)

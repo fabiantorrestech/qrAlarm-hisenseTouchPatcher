@@ -10,8 +10,16 @@ import com.sweak.qralarm.R
 import com.sweak.qralarm.alarm.ALARM_NOTIFICATION_CHANNEL_ID
 import com.sweak.qralarm.alarm.ALARM_SET_INDICATION_NOTIFICATION_CHANNEL_ID
 import com.sweak.qralarm.core.designsystem.theme.Jacarta
+import com.sweak.qralarm.eink.guard.AlarmGuard
+import com.sweak.qralarm.eink.settings.EInkSettingsRepository
+import com.sweak.qralarm.eink.shizuku.ShizukuGranter
 import com.sweak.qralarm.features.widget.QRAlarmWidgetUpdater
 import dagger.hilt.android.HiltAndroidApp
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 @HiltAndroidApp
@@ -23,11 +31,44 @@ class QRAlarmApplication : Application(), Configuration.Provider {
     @Inject
     lateinit var widgetUpdater: QRAlarmWidgetUpdater
 
+    @Inject
+    lateinit var alarmGuard: AlarmGuard
+
+    @Inject
+    lateinit var shizukuGranter: ShizukuGranter
+
+    @Inject
+    lateinit var eInkSettingsRepository: EInkSettingsRepository
+
+    private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+
     override fun onCreate() {
         super.onCreate()
 
         createNotificationChannels()
         widgetUpdater.startObserving()
+        startEInkGuard()
+    }
+
+    /**
+     * E-ink fork: keeps the guard service running whenever an alarm is enabled or snoozed, and
+     * quietly re-applies Shizuku grants if the firmware revoked any of them.
+     */
+    private fun startEInkGuard() {
+        applicationScope.launch {
+            alarmGuard.shouldRunFlow().collect { shouldRun ->
+                if (shouldRun) alarmGuard.startService() else alarmGuard.stopService()
+            }
+        }
+        applicationScope.launch {
+            alarmGuard.schedulePeriodicCheck()
+            if (eInkSettingsRepository.isShizukuAutoApplyEnabled.first()) {
+                try {
+                    shizukuGranter.reapplyQuietlyIfNeeded()
+                } catch (_: Throwable) { /* Shizuku not available */
+                }
+            }
+        }
     }
 
     // The androidx-startup WorkManagerInitializer doesn't run in a process started during
