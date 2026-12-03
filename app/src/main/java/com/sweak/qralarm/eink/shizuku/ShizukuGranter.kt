@@ -13,14 +13,19 @@ import androidx.core.content.ContextCompat
 import com.sweak.qralarm.BuildConfig
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import rikka.shizuku.Shizuku
+import rikka.shizuku.ShizukuRemoteProcess
+import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.concurrent.thread
 import kotlin.coroutines.resume
 
 /**
@@ -94,7 +99,7 @@ class ShizukuGranter @Inject constructor(
         // Denied with "don't ask again": Shizuku shows nothing and never calls back.
         if (Shizuku.shouldShowRequestPermissionRationale()) return false
 
-        return withTimeoutOrNull(120_000L) {
+        return withTimeoutOrNull(PERMISSION_TIMEOUT_MILLIS) {
             suspendCancellableCoroutine { continuation ->
                 val listener = object : Shizuku.OnRequestPermissionResultListener {
                     override fun onRequestPermissionResult(requestCode: Int, grantResult: Int) {
@@ -146,22 +151,100 @@ class ShizukuGranter @Inject constructor(
         "settings put global animator_duration_scale 0"
     )
 
-    suspend fun runCommands(commands: List<String>): List<CommandResult> = mutex.withLock {
+    /**
+     * Runs [commands] with shell privileges and reports each step through [onProgress], so the
+     * UI never just sits on "Working…". Uses Shizuku's user service when it starts, and falls back
+     * to Shizuku's remote process API when it doesn't.
+     */
+    suspend fun runCommands(
+        commands: List<String>,
+        onProgress: (String) -> Unit = {}
+    ): List<CommandResult> = mutex.withLock {
+        onProgress("Starting Shizuku shell…")
         val service = bindShellService()
-            ?: return@withLock commands.map { CommandResult(it, -1, "Shizuku isn't ready") }
+        val runnerName = if (service != null) "shell service" else "remote process (fallback)"
 
-        withContext(Dispatchers.IO) {
-            commands.map { command ->
-                try {
-                    val raw = service.exec(command)
-                    val exitCode = raw.substringBefore('\n').trim().toIntOrNull() ?: -1
-                    CommandResult(command, exitCode, raw.substringAfter('\n', ""))
-                } catch (exception: Exception) {
-                    shellService = null
-                    CommandResult(command, -1, exception.message ?: "Remote call failed")
+        coroutineScope {
+            commands.mapIndexed { index, command ->
+                onProgress("Running ${index + 1}/${commands.size} via $runnerName:\n$command")
+                // The remote call itself can't be cancelled, so it runs in its own job and we
+                // stop waiting for it after the timeout:
+                val call = async(Dispatchers.IO) {
+                    if (service != null) execWithService(service, command)
+                    else execWithRemoteProcess(command)
                 }
+                withTimeoutOrNull(COMMAND_TIMEOUT_MILLIS) { call.await() }
+                    ?: CommandResult(command, -1, "Timed out after ${COMMAND_TIMEOUT_MILLIS / 1000} s")
             }
         }
+    }
+
+    private fun execWithService(service: IShellService, command: String): CommandResult = try {
+        val raw = service.exec(command)
+        val exitCode = raw.substringBefore('\n').trim().toIntOrNull() ?: -1
+        CommandResult(command, exitCode, raw.substringAfter('\n', ""))
+    } catch (exception: Exception) {
+        shellService = null
+        CommandResult(command, -1, "Shell service call failed: ${exception.message}")
+    }
+
+    /** Shizuku's `newProcess` is private in API 13 but still there; many apps call it this way. */
+    private fun execWithRemoteProcess(command: String): CommandResult = try {
+        val newProcess = Shizuku::class.java.getDeclaredMethod(
+            "newProcess",
+            Array<String>::class.java,
+            Array<String>::class.java,
+            String::class.java
+        ).apply { isAccessible = true }
+        val process = newProcess.invoke(null, arrayOf("sh", "-c", "$command 2>&1"), null, null)
+                as ShizukuRemoteProcess
+
+        val output = StringBuilder()
+        val reader = thread(isDaemon = true) {
+            try {
+                val text = process.inputStream.bufferedReader().use { it.readText() }
+                synchronized(output) { output.append(text) }
+            } catch (_: Exception) {
+            }
+        }
+        val finished = process.waitForTimeout(COMMAND_TIMEOUT_MILLIS - 1_000, TimeUnit.MILLISECONDS)
+        if (!finished) process.destroy()
+        reader.join(1_000)
+        val text = synchronized(output) { output.toString().trim() }
+        CommandResult(command, if (finished) process.exitValue() else -1, text)
+    } catch (throwable: Throwable) {
+        val cause = (throwable as? java.lang.reflect.InvocationTargetException)?.targetException
+            ?: throwable
+        CommandResult(command, -1, "Remote process failed: ${cause.javaClass.simpleName}: ${cause.message}")
+    }
+
+    /** One line describing Shizuku's state, for the setup screen and bug reports. */
+    fun diagnostics(): String = try {
+        val isInstalled = try {
+            context.packageManager.getPackageInfo(SHIZUKU_PACKAGE, 0)
+            true
+        } catch (_: PackageManager.NameNotFoundException) {
+            false
+        }
+        if (!Shizuku.pingBinder()) {
+            "Shizuku app ${if (isInstalled) "installed" else "not found"}; no binder received yet"
+        } else {
+            val uid = Shizuku.getUid()
+            val mode = when (uid) {
+                0 -> "root"
+                2000 -> "adb"
+                else -> "uid $uid"
+            }
+            val permission = when {
+                Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED -> "allowed"
+                Shizuku.shouldShowRequestPermissionRationale() -> "denied (allow it in the Shizuku app)"
+                else -> "not asked yet"
+            }
+            "Shizuku v${Shizuku.getVersion()} ($mode), this app: $permission, " +
+                    "shell service: ${if (shellService != null) "connected" else "not started"}"
+        }
+    } catch (throwable: Throwable) {
+        "Shizuku check failed: ${throwable.javaClass.simpleName}: ${throwable.message}"
     }
 
     /** True when something the alarms need is missing, i.e. re-applying would help. */
@@ -215,7 +298,7 @@ class ShizukuGranter @Inject constructor(
         shellService?.let { if (it.asBinder().pingBinder()) return it }
         if (status() != Status.Ready) return null
 
-        return withTimeoutOrNull(10_000L) {
+        return withTimeoutOrNull(BIND_TIMEOUT_MILLIS) {
             suspendCancellableCoroutine { continuation ->
                 pendingConnection = { service ->
                     if (continuation.isActive) continuation.resume(service)
@@ -234,5 +317,8 @@ class ShizukuGranter @Inject constructor(
     companion object {
         const val SHIZUKU_PACKAGE = "moe.shizuku.privileged.api"
         private const val PERMISSION_REQUEST_CODE = 4217
+        private const val PERMISSION_TIMEOUT_MILLIS = 30_000L
+        private const val BIND_TIMEOUT_MILLIS = 8_000L
+        private const val COMMAND_TIMEOUT_MILLIS = 16_000L
     }
 }

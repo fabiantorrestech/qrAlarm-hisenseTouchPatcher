@@ -17,6 +17,7 @@ import com.sweak.qralarm.eink.guard.AlarmGuard
 import com.sweak.qralarm.eink.headset.HeadsetPlugDetector
 import com.sweak.qralarm.eink.settings.EInkSettingsRepository
 import com.sweak.qralarm.eink.shizuku.ShizukuGranter
+import rikka.shizuku.Shizuku
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
@@ -73,6 +74,8 @@ data class EInkSetupState(
     val shizukuStatus: ShizukuGranter.Status = ShizukuGranter.Status.NotInstalled,
     val isShizukuAutoApplyEnabled: Boolean = true,
     val isShizukuBusy: Boolean = false,
+    val shizukuProgress: String? = null,
+    val shizukuDiagnostics: String = "",
     val shizukuResults: List<ShizukuGranter.CommandResult> = emptyList()
 )
 
@@ -91,6 +94,11 @@ class EInkSetupViewModel @Inject constructor(
     val state = _state.asStateFlow()
 
     private var scanJob: Job? = null
+
+    // Declared before init {} so they exist when init registers them:
+    private val binderReceivedListener = Shizuku.OnBinderReceivedListener { refreshStatus() }
+    private val binderDeadListener = Shizuku.OnBinderDeadListener { refreshStatus() }
+
     private val dateFormat = SimpleDateFormat("yyyy-MM-dd", Locale.US)
 
     init {
@@ -126,6 +134,12 @@ class EInkSetupViewModel @Inject constructor(
         viewModelScope.launch {
             settings.isShizukuAutoApplyEnabled.collect { e -> _state.update { it.copy(isShizukuAutoApplyEnabled = e) } }
         }
+        // Shizuku hands its binder over asynchronously; refresh as soon as it arrives or dies:
+        try {
+            Shizuku.addBinderReceivedListenerSticky(binderReceivedListener)
+            Shizuku.addBinderDeadListener(binderDeadListener)
+        } catch (_: Throwable) {
+        }
         refreshStatus()
     }
 
@@ -145,7 +159,8 @@ class EInkSetupViewModel @Inject constructor(
                     shizukuGranter.status()
                 } catch (_: Throwable) {
                     ShizukuGranter.Status.NotRunning
-                }
+                },
+                shizukuDiagnostics = shizukuGranter.diagnostics()
             )
         }
     }
@@ -412,24 +427,66 @@ class EInkSetupViewModel @Inject constructor(
 
     private fun runShizuku(commands: () -> List<String>) {
         if (_state.value.isShizukuBusy) return
-        _state.update { it.copy(isShizukuBusy = true, shizukuResults = emptyList()) }
+        _state.update {
+            it.copy(isShizukuBusy = true, shizukuResults = emptyList(), shizukuProgress = "Checking Shizuku…")
+        }
         viewModelScope.launch {
             val results = try {
+                if (shizukuGranter.status() == ShizukuGranter.Status.PermissionNeeded) {
+                    _state.update {
+                        it.copy(shizukuProgress = "Asking Shizuku for permission… (answer the Shizuku pop-up)")
+                    }
+                }
                 if (shizukuGranter.requestPermission()) {
-                    shizukuGranter.runCommands(commands())
+                    shizukuGranter.runCommands(commands()) { progress ->
+                        _state.update { it.copy(shizukuProgress = progress) }
+                    }
                 } else {
-                    listOf(ShizukuGranter.CommandResult("Shizuku", -1, "Shizuku isn't running or wasn't allowed. If you denied it before, open the Shizuku app and allow QRAlarm E-Ink there."))
+                    listOf(
+                        ShizukuGranter.CommandResult(
+                            "Shizuku",
+                            -1,
+                            "Not allowed. ${shizukuGranter.diagnostics()}. Open the Shizuku app, " +
+                                    "check it says \"running\", and allow QRAlarm E-Ink under " +
+                                    "Authorized applications."
+                        )
+                    )
                 }
             } catch (throwable: Throwable) {
-                listOf(ShizukuGranter.CommandResult("Shizuku", -1, throwable.message ?: "Failed"))
+                listOf(
+                    ShizukuGranter.CommandResult(
+                        "Shizuku",
+                        -1,
+                        "${throwable.javaClass.simpleName}: ${throwable.message}"
+                    )
+                )
             }
-            _state.update { it.copy(isShizukuBusy = false, shizukuResults = results) }
+            _state.update {
+                it.copy(isShizukuBusy = false, shizukuProgress = null, shizukuResults = results)
+            }
             refreshStatus()
             alarmGuard.sync()
         }
     }
 
+    /** Text for "Copy diagnostics": everything needed to debug a Shizuku failure remotely. */
+    fun shizukuReport(): String = buildString {
+        appendLine("QRAlarm E-Ink ${com.sweak.qralarm.BuildConfig.VERSION_NAME}")
+        appendLine("Android ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT}), ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}")
+        appendLine("Status: ${_state.value.shizukuStatus}")
+        appendLine(shizukuGranter.diagnostics())
+        _state.value.shizukuResults.forEach { result ->
+            appendLine("${if (result.isSuccess) "OK " else "ERR"} [${result.exitCode}] ${result.command}")
+            if (result.output.isNotBlank()) appendLine("    ${result.output.take(300)}")
+        }
+    }
+
     override fun onCleared() {
+        try {
+            Shizuku.removeBinderReceivedListener(binderReceivedListener)
+            Shizuku.removeBinderDeadListener(binderDeadListener)
+        } catch (_: Throwable) {
+        }
         scanJob?.cancel()
         super.onCleared()
     }

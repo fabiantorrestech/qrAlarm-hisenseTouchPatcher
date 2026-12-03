@@ -24,3 +24,8 @@
 -keep class com.sweak.qralarm.eink.shizuku.ShellUserService { *; }
 -keep class com.sweak.qralarm.eink.shizuku.IShellService { *; }
 -keep class com.sweak.qralarm.eink.shizuku.IShellService$* { *; }
+# E-ink fork: the Shizuku fallback calls the private Shizuku.newProcess by reflection.
+-keepclassmembers class rikka.shizuku.Shizuku {
+    private static rikka.shizuku.ShizukuRemoteProcess newProcess(java.lang.String[], java.lang.String[], java.lang.String);
+}
+-keep class rikka.shizuku.ShizukuRemoteProcess { *; }

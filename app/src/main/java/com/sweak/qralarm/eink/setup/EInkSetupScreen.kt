@@ -281,36 +281,81 @@ fun EInkSetupScreen(
 
                 Text("Shizuku: " + shizukuStatusText(state.shizukuStatus), fontWeight = FontWeight.Bold)
                 Text(
+                    state.shizukuDiagnostics,
+                    fontFamily = FontFamily.Monospace,
+                    style = MaterialTheme.typography.bodySmall
+                )
+                Text(
                     "With Shizuku running, one tap grants notifications, Bluetooth, full-screen " +
                             "alarms, battery and background exemptions."
                 )
+                val isShizukuUsable = state.shizukuStatus == ShizukuGranter.Status.Ready ||
+                        state.shizukuStatus == ShizukuGranter.Status.PermissionNeeded
                 Button(
                     onClick = viewModel::onGrantWithShizuku,
-                    enabled = !state.isShizukuBusy &&
-                            state.shizukuStatus != ShizukuGranter.Status.NotInstalled &&
-                            state.shizukuStatus != ShizukuGranter.Status.NotRunning,
+                    enabled = !state.isShizukuBusy && isShizukuUsable,
                     modifier = Modifier.fillMaxWidth()
-                ) { Text(if (state.isShizukuBusy) "Working…" else "Grant everything with Shizuku") }
+                ) {
+                    Text(
+                        when {
+                            state.isShizukuBusy -> "Working…"
+                            !isShizukuUsable -> "Start Shizuku first (button disabled)"
+                            else -> "Grant everything with Shizuku"
+                        }
+                    )
+                }
                 OutlinedButton(
                     onClick = viewModel::onDisableAnimationsWithShizuku,
-                    enabled = !state.isShizukuBusy &&
-                            state.shizukuStatus != ShizukuGranter.Status.NotInstalled &&
-                            state.shizukuStatus != ShizukuGranter.Status.NotRunning,
+                    enabled = !state.isShizukuBusy && isShizukuUsable,
                     modifier = Modifier.fillMaxWidth()
                 ) { Text("Turn off system animations (e-ink)") }
+                OutlinedButton(
+                    onClick = { openSettings(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS, withPackage = false) },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("No Shizuku? Open Developer options") }
+                Text(
+                    "Manual way: in Developer options set Window, Transition and Animator " +
+                            "animation scale to \"Animation off\".",
+                    style = MaterialTheme.typography.bodySmall
+                )
+                state.shizukuProgress?.let { progress ->
+                    Text(
+                        "⏳ $progress",
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+                if (state.shizukuResults.isNotEmpty()) {
+                    val okCount = state.shizukuResults.count { it.isSuccess }
+                    Text(
+                        "Result: $okCount of ${state.shizukuResults.size} succeeded",
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                state.shizukuResults.forEach { result ->
+                    Text(
+                        text = (if (result.isSuccess) "✓ " else "✗ ") + result.command +
+                                if (!result.isSuccess && result.output.isNotBlank()) "\n   ${result.output.take(240)}" else "",
+                        fontFamily = FontFamily.Monospace,
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+                OutlinedButton(
+                    onClick = {
+                        val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
+                        clipboard?.setPrimaryClip(
+                            android.content.ClipData.newPlainText("QRAlarm Shizuku report", viewModel.shizukuReport())
+                        )
+                        Toast.makeText(context, "Diagnostics copied", Toast.LENGTH_SHORT).show()
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("Copy diagnostics") }
                 ToggleRow(
                     title = "Re-apply automatically if something gets revoked",
                     checked = state.isShizukuAutoApplyEnabled,
                     onCheckedChange = viewModel::onShizukuAutoApplyToggled
                 )
-                state.shizukuResults.forEach { result ->
-                    Text(
-                        text = (if (result.isSuccess) "✓ " else "✗ ") + result.command +
-                                if (!result.isSuccess && result.output.isNotBlank()) "\n   ${result.output.take(160)}" else "",
-                        fontFamily = FontFamily.Monospace,
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                }
                 Text(
                     "No Shizuku? From a computer: adb shell dumpsys deviceidle whitelist +${context.packageName}",
                     fontFamily = FontFamily.Monospace,
