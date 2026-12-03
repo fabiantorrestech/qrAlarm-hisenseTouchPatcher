@@ -1,5 +1,6 @@
 package com.sweak.qralarm.core.domain.alarm
 
+import com.sweak.qralarm.eink.alarm.EInkAlarmOptions
 import java.time.DayOfWeek
 
 data class Alarm(
@@ -23,7 +24,9 @@ data class Alarm(
     val alarmLabel: String?,
     val gentleWakeUpDurationInSeconds: Int,
     val temporaryMuteDurationInSeconds: Int,
-    val skipAlarmUntilTimeInMillis: Long?
+    val skipAlarmUntilTimeInMillis: Long?,
+    // E-ink fork: per-alarm disarm methods and Pro-style options
+    val einkOptions: EInkAlarmOptions = EInkAlarmOptions()
 ) {
     sealed class RepeatingMode {
         data object Once : RepeatingMode()

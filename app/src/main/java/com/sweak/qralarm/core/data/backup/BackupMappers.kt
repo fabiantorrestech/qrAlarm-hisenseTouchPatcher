@@ -36,7 +36,8 @@ fun AlarmEntity.toBackupAlarm(): BackupAlarm = BackupAlarm(
     isEmergencyTaskEnabled = isEmergencyTaskEnabled,
     alarmLabel = alarmLabel,
     gentleWakeUpDurationInSeconds = gentleWakeUpDurationInSeconds,
-    temporaryMuteDurationInSeconds = temporaryMuteDurationInSeconds
+    temporaryMuteDurationInSeconds = temporaryMuteDurationInSeconds,
+    einkOptionsJson = einkOptionsJson
 )
 
 fun CodeEntity.toBackupCode(): BackupCode = BackupCode(
@@ -77,7 +78,8 @@ fun BackupAlarm.toAlarmEntity(assignedCodeId: Long?): AlarmEntity = AlarmEntity(
     alarmLabel = alarmLabel,
     gentleWakeUpDurationInSeconds = gentleWakeUpDurationInSeconds,
     temporaryMuteDurationInSeconds = temporaryMuteDurationInSeconds,
-    skipAlarmUntilTimeInMillis = null
+    skipAlarmUntilTimeInMillis = null,
+    einkOptionsJson = einkOptionsJson
 )
 
 fun BackupMetadata.toManifestDto(): ManifestDto = ManifestDto(
@@ -123,7 +125,8 @@ fun BackupAlarm.toAlarmDto(): AlarmDto = AlarmDto(
     isEmergencyTaskEnabled = isEmergencyTaskEnabled,
     alarmLabel = alarmLabel,
     gentleWakeUpDurationInSeconds = gentleWakeUpDurationInSeconds,
-    temporaryMuteDurationInSeconds = temporaryMuteDurationInSeconds
+    temporaryMuteDurationInSeconds = temporaryMuteDurationInSeconds,
+    einkOptionsJson = einkOptionsJson
 )
 
 fun AlarmDto.toBackupAlarm(): BackupAlarm = BackupAlarm(
@@ -151,7 +154,8 @@ fun AlarmDto.toBackupAlarm(): BackupAlarm = BackupAlarm(
     isEmergencyTaskEnabled = isEmergencyTaskEnabled,
     alarmLabel = alarmLabel,
     gentleWakeUpDurationInSeconds = gentleWakeUpDurationInSeconds,
-    temporaryMuteDurationInSeconds = temporaryMuteDurationInSeconds
+    temporaryMuteDurationInSeconds = temporaryMuteDurationInSeconds,
+    einkOptionsJson = einkOptionsJson
 )
 
 fun BackupCode.toCodeDto(): CodeDto = CodeDto(

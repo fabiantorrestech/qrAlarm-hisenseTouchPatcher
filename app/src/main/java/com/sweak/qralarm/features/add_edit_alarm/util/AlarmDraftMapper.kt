@@ -1,6 +1,7 @@
 package com.sweak.qralarm.features.add_edit_alarm.util
 
 import androidx.core.net.toUri
+import com.sweak.qralarm.eink.alarm.EInkAlarmOptions
 import com.sweak.qralarm.core.domain.alarm.Alarm
 import com.sweak.qralarm.core.domain.alarm.Alarm.Ringtone
 import com.sweak.qralarm.core.ui.getEarliestOnlyOnceAlarmDate
@@ -103,7 +104,9 @@ class AlarmDraftMapper @Inject constructor(
             isEmergencyTaskEnabled = alarm.isEmergencyTaskEnabled,
             alarmLabel = alarm.alarmLabel,
             gentleWakeupDurationInSeconds = alarm.gentleWakeUpDurationInSeconds,
-            temporaryMuteDurationInSeconds = alarm.temporaryMuteDurationInSeconds
+            temporaryMuteDurationInSeconds = alarm.temporaryMuteDurationInSeconds,
+            // Defaults stay "" so drafts of alarms without e-ink options look unchanged:
+            einkOptionsJson = alarm.einkOptions.takeIf { it != EInkAlarmOptions() }?.encode() ?: ""
         )
     }
 
@@ -152,7 +155,8 @@ class AlarmDraftMapper @Inject constructor(
             alarmLabel = draft.alarmLabel,
             gentleWakeUpDurationInSeconds = draft.gentleWakeupDurationInSeconds,
             temporaryMuteDurationInSeconds = draft.temporaryMuteDurationInSeconds,
-            skipAlarmUntilTimeInMillis = null
+            skipAlarmUntilTimeInMillis = null,
+            einkOptions = draft.einkOptions
         )
     }
 }

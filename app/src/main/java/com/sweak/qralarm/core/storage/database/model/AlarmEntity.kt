@@ -44,5 +44,7 @@ data class AlarmEntity(
     val alarmLabel: String?,
     val gentleWakeUpDurationInSeconds: Int,
     val temporaryMuteDurationInSeconds: Int,
-    val skipAlarmUntilTimeInMillis: Long?
+    val skipAlarmUntilTimeInMillis: Long?,
+    // E-ink fork: JSON of EInkAlarmOptions; null means defaults (added in database version 11)
+    val einkOptionsJson: String? = null
 )

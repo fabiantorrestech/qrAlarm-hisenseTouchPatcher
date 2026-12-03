@@ -1,5 +1,6 @@
 package com.sweak.qralarm.core.data.alarm
 
+import com.sweak.qralarm.eink.alarm.EInkAlarmOptions
 import com.sweak.qralarm.core.domain.alarm.Alarm
 import com.sweak.qralarm.core.domain.alarm.AlarmsRepository
 import com.sweak.qralarm.core.domain.alarm.Code
@@ -51,7 +52,8 @@ class AlarmsRepositoryImpl @Inject constructor(
                 alarmLabel = alarm.alarmLabel,
                 gentleWakeUpDurationInSeconds = alarm.gentleWakeUpDurationInSeconds,
                 temporaryMuteDurationInSeconds = alarm.temporaryMuteDurationInSeconds,
-                skipAlarmUntilTimeInMillis = alarm.skipAlarmUntilTimeInMillis
+                skipAlarmUntilTimeInMillis = alarm.skipAlarmUntilTimeInMillis,
+                einkOptionsJson = alarm.einkOptions.encode()
             )
         )
 
@@ -188,7 +190,8 @@ class AlarmsRepositoryImpl @Inject constructor(
             alarmLabel = alarmEntity.alarmLabel,
             gentleWakeUpDurationInSeconds = alarmEntity.gentleWakeUpDurationInSeconds,
             temporaryMuteDurationInSeconds = alarmEntity.temporaryMuteDurationInSeconds,
-            skipAlarmUntilTimeInMillis = alarmEntity.skipAlarmUntilTimeInMillis
+            skipAlarmUntilTimeInMillis = alarmEntity.skipAlarmUntilTimeInMillis,
+            einkOptions = EInkAlarmOptions.decode(alarmEntity.einkOptionsJson)
         )
     }
 

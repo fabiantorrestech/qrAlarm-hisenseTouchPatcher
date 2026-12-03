@@ -10,7 +10,7 @@ import com.sweak.qralarm.core.storage.database.dao.CodesDao
 import com.sweak.qralarm.core.storage.database.model.AlarmEntity
 import com.sweak.qralarm.core.storage.database.model.CodeEntity
 
-const val QRALARM_DATABASE_VERSION = 10
+const val QRALARM_DATABASE_VERSION = 11
 
 @Database(
     entities = [AlarmEntity::class, CodeEntity::class],
@@ -29,6 +29,13 @@ abstract class QRAlarmDatabase : RoomDatabase() {
     abstract fun codesDao(): CodesDao
 
     companion object {
+        /** E-ink fork: per-alarm options column (see EInkAlarmOptions). */
+        val MIGRATION_10_11 = object : Migration(10, 11) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE alarm ADD COLUMN einkOptionsJson TEXT")
+            }
+        }
+
         val MIGRATION_3_4 = object : Migration(3, 4) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 // This migration handles the removal of the column isTemporaryMuteEnabled in favor

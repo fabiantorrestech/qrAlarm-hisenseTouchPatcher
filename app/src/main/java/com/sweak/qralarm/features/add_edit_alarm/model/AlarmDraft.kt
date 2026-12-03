@@ -9,6 +9,7 @@ import com.sweak.qralarm.core.domain.alarm.DEFAULT_SNOOZE_NUMBER_TO_DURATION_PAI
 import com.sweak.qralarm.core.domain.alarm.DEFAULT_TEMPORARY_MUTE_DURATION_IN_SECONDS
 import com.sweak.qralarm.core.ui.model.AlarmRepeatingScheduleWrapper
 import com.sweak.qralarm.core.ui.model.Code
+import com.sweak.qralarm.eink.alarm.EInkAlarmOptions
 import kotlinx.parcelize.Parcelize
 
 @Parcelize
@@ -33,5 +34,13 @@ data class AlarmDraft(
     val isEmergencyTaskEnabled: Boolean = true,
     val alarmLabel: String? = null,
     val gentleWakeupDurationInSeconds: Int = DEFAULT_GENTLE_WAKE_UP_DURATION_IN_SECONDS,
-    val temporaryMuteDurationInSeconds: Int = DEFAULT_TEMPORARY_MUTE_DURATION_IN_SECONDS
-) : Parcelable
+    val temporaryMuteDurationInSeconds: Int = DEFAULT_TEMPORARY_MUTE_DURATION_IN_SECONDS,
+    /** E-ink fork: EInkAlarmOptions as JSON, so the draft stays a plain Parcelable. */
+    val einkOptionsJson: String = ""
+) : Parcelable {
+    val einkOptions: EInkAlarmOptions
+        get() = EInkAlarmOptions.decode(einkOptionsJson)
+
+    fun withEInkOptions(transform: (EInkAlarmOptions) -> EInkAlarmOptions): AlarmDraft =
+        copy(einkOptionsJson = transform(einkOptions).encode())
+}

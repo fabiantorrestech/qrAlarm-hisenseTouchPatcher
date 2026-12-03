@@ -59,7 +59,9 @@ data class BackupAlarm(
     val isEmergencyTaskEnabled: Boolean,
     val alarmLabel: String?,
     val gentleWakeUpDurationInSeconds: Int,
-    val temporaryMuteDurationInSeconds: Int
+    val temporaryMuteDurationInSeconds: Int,
+    /** E-ink fork: per-alarm options JSON (EInkAlarmOptions); null means defaults. */
+    val einkOptionsJson: String? = null
 )
 
 data class BackupCode(
