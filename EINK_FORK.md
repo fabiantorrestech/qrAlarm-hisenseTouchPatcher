@@ -1,0 +1,103 @@
+# QRAlarm E-Ink: fork for the Hisense Touch Lite
+
+This is a fork of [QRAlarm](https://github.com/sweakpl/qralarm-android) (GPL-3.0) for the Hisense Touch Lite. That device has an e-ink screen and no camera, so you can't scan a QR code to stop an alarm. This fork proves you got out of bed in other ways:
+
+| Method | How it stops the alarm | Strength |
+|---|---|---|
+| **Code sheet** | The alarm asks for the 8-digit code in one random cell (e.g. `C14`) of a printed 4 x 4 in sheet with 80 codes | Strong |
+| **BLE beacon** | Hold the device against a Bluetooth tag kept in another room. The threshold is calibrated, and the reading must hold for about 2.5 s | Medium |
+| **Headphones** | Plug in wired or USB-C earbuds kept in another room. Bluetooth headphones don't count | Weak |
+| **Emergency task** | Upstream's slider game: the last resort | n/a |
+
+The beacon and headphone methods work hands-free: while a code-protected alarm rings, you don't have to tap **Stop** first.
+
+The fork also adds:
+- **Shizuku one-tap grants:** notifications, Bluetooth, full-screen alarms, the battery-optimization exemption, background running and the standby bucket.
+- **Alarm guard:** a quiet persistent notification plus a health check every 15 minutes. It re-registers alarms the firmware dropped.
+- **E-ink theme:** pure black on white, with no navigation fades.
+- **Separate app id** (`com.sweak.qralarm.eink`), so it can be installed alongside upstream QRAlarm.
+
+## First-time setup
+
+1. Install the APK, either from GitHub Actions artifacts or Releases.
+2. Open **Menu → E-ink device setup**.
+3. **Code sheet:**
+   1. Tap **Generate code sheet**, then save the PDF.
+   2. Send the PDF to a computer and print it at **100% / Actual size**. The square must measure 4 x 4 in.
+   3. Cut along the corner marks and keep the sheet in another room.
+   4. **Delete the PDF from the Touch Lite.** Don't screenshot or photograph the codes, or you'd only be cheating yourself.
+4. **Beacon (optional):**
+   1. Allow Bluetooth access.
+   2. Hold the Touch Lite flat against the tag and tap **Pair beacon**.
+   3. Tap the top entry in the list (the strongest signal) and keep holding for 5 seconds.
+   4. Tap **Test** and walk to your bed. It must say "would keep ringing" there.
+5. **Headphones (optional):** turn the toggle on and keep the earbuds in another room. Don't leave them plugged in, or the method is off for that alarm.
+6. **Keep alarms alive:**
+   1. Install and start [Shizuku](https://shizuku.rikka.app/), then tap **Grant everything with Shizuku** and allow the prompt.
+   2. Optionally tap **Turn off system animations (e-ink)**.
+   3. Leave **Alarm guard** on.
+7. Set a test alarm 2 minutes out, lock the screen and check that it rings and stops with each method.
+
+### Without Shizuku (adb from a computer)
+
+```sh
+PKG=com.sweak.qralarm.eink
+adb shell dumpsys deviceidle whitelist +$PKG
+adb shell cmd appops set $PKG RUN_IN_BACKGROUND allow
+adb shell cmd appops set $PKG RUN_ANY_IN_BACKGROUND allow
+adb shell am set-standby-bucket $PKG active
+adb shell pm grant $PKG android.permission.POST_NOTIFICATIONS      # Android 13+
+adb shell pm grant $PKG android.permission.BLUETOOTH_SCAN          # Android 12+
+adb shell pm grant $PKG android.permission.ACCESS_FINE_LOCATION    # Android 11 and older
+```
+
+Check the results:
+
+```sh
+adb shell dumpsys deviceidle whitelist | grep eink
+adb shell cmd appops get com.sweak.qralarm.eink
+```
+
+## Beacon tips
+
+- Any cheap BLE tag that advertises continuously works: iBeacon, Eddystone, or anything with a fixed Bluetooth address.
+- Tags that rotate their address are matched by their iBeacon or Eddystone ID instead, if they advertise one.
+- A dead tag battery means the beacon method simply doesn't fire. The code sheet always works, so keep it.
+- If the beacon triggers from too far away, re-pair it while pressing the device harder against the tag. If your tag lets you, lower its transmit power.
+
+## Building
+
+GitHub Actions builds an APK on every push (see `.github/workflows/build-apk.yml`). The APK is uploaded as a run artifact, and also attached to a Release when you push a `v*` tag.
+
+The build uses one of two signing modes:
+- **Without secrets:** a debug APK, signed with a key that changes on every run, so each build has to be uninstalled before the next one installs.
+- **With secrets (recommended):** a stable, signed release APK, so updates install over each other. To set it up:
+
+  ```sh
+  keytool -genkeypair -v -keystore release.jks -alias qralarm-eink -keyalg RSA -keysize 4096 -validity 36500
+  base64 -w0 release.jks   # copy the output
+  ```
+
+  Then add these repository secrets under **Settings → Secrets and variables → Actions**: `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_ALIAS` (`qralarm-eink`) and `KEY_PASSWORD`. Keep `release.jks` somewhere safe: losing it means uninstalling to update.
+
+To build locally, create `keystore.properties` (`storeFile`, `storePassword`, `keyAlias`, `keyPassword`) or export the `SIGNING_*` variables, then run `./gradlew assembleRelease`. Without a key, run `./gradlew assembleDebug`.
+
+## Where the fork's code lives
+
+| Area | Path |
+|---|---|
+| Fork switches | `app/src/main/java/com/sweak/qralarm/eink/EInkFork.kt` |
+| Code sheet generator, layout and PDF/PNG renderer | `app/src/main/java/com/sweak/qralarm/eink/codesheet/` |
+| "Enter the code at C14" screen | `app/src/main/java/com/sweak/qralarm/eink/challenge/` |
+| Beacon scanning and calibration math | `app/src/main/java/com/sweak/qralarm/eink/beacon/` |
+| Headphone plug detection | `app/src/main/java/com/sweak/qralarm/eink/headset/` |
+| Hands-free disarm (used by `AlarmActivity`) | `app/src/main/java/com/sweak/qralarm/eink/disarm/` |
+| Shizuku shell service and grants | `app/src/main/java/com/sweak/qralarm/eink/shizuku/` |
+| Guard service and health worker | `app/src/main/java/com/sweak/qralarm/eink/guard/` |
+| Setup screen | `app/src/main/java/com/sweak/qralarm/eink/setup/` |
+
+Upstream files were changed as little as possible: `EInkFork.USES_CAMERA = false` gates the camera paths, so upstream updates should still merge cleanly.
+
+## License
+
+GPL-3.0, like upstream. If you share the APK, the source must be shared too.

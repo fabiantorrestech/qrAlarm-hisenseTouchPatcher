@@ -6,6 +6,8 @@
 
 <h1 align="center"><b>QRAlarm</b></h1>
 
+> **This is the QRAlarm E-Ink fork for the Hisense Touch Lite** (no camera): it adds a printable code sheet, BLE beacon and headphone disarm, Shizuku grants and an alarm guard. See **[EINK_FORK.md](EINK_FORK.md)** for setup and building. Everything below is the upstream README.
+
 Say goodbye to oversleeping with QRAlarm! 🚀
 
 QRAlarm - QR Code Alarm Clock is an effective and smart alarm clock that gets you out of bed by making you scan the QR or Barcode to turn off the alarm! This makes it perfect for both heavy sleepers and productive early risers! 🔝
