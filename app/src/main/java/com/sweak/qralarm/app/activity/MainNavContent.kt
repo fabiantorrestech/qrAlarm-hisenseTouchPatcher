@@ -105,8 +105,7 @@ fun MainNavContent(
 
             AlarmsChainSettingsScreen(
                 alarmDraftHandle = addEditAlarmFlowViewModel,
-                onCancelClicked = { navigator.goBack() },
-                onRedirectToQRAlarmPro = { navigator.navigate(QRAlarmProRoute) }
+                onCancelClicked = { navigator.goBack() }
             )
         }
 

@@ -609,6 +609,22 @@ private fun AddEditAlarmScreenContent(
                                     onEvent(AddEditAlarmScreenUserEvent.EInkOptionsChanged(transform))
                                 }
                             )
+
+                            val chainedRings = state.draft.einkOptions.chainDelaysMinutes.size
+                            SimpleSetting(
+                                onClick = {
+                                    onEvent(AddEditAlarmScreenUserEvent.AlarmsChainSettingsClicked)
+                                },
+                                title = stringResource(R.string.alarms_chain),
+                                description = when (chainedRings) {
+                                    0 -> "Off: rings once"
+                                    1 -> "Rings 1 more time after you stop it"
+                                    else -> "Rings $chainedRings more times after you stop it"
+                                },
+                                icon = QRAlarmIcons.Chain,
+                                iconContentDescription =
+                                    stringResource(R.string.content_description_chain_icon)
+                            )
                         }
 
                         AnimatedVisibility(

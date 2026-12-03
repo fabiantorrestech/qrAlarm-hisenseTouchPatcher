@@ -6,10 +6,13 @@ import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.sweak.qralarm.eink.beacon.BeaconConfig
+import com.sweak.qralarm.eink.chain.ChainProgress
 import com.sweak.qralarm.eink.codesheet.CodeSheet
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.builtins.MapSerializer
+import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -96,7 +99,31 @@ class EInkSettingsRepository @Inject constructor(
         dataStore.edit { it[SHIZUKU_AUTO_APPLY] = enabled }
     }
 
+    // ---- Alarms chain progress (alarm id -> how far its chain has got) ----
+
+    private fun decodeChainProgress(text: String?): Map<Long, ChainProgress> = try {
+        if (text.isNullOrBlank()) emptyMap()
+        else json.decodeFromString(chainProgressSerializer, text)
+    } catch (_: Exception) {
+        emptyMap()
+    }
+
+    suspend fun getChainProgress(alarmId: Long): ChainProgress? =
+        decodeChainProgress(dataStore.data.first()[CHAIN_PROGRESS])[alarmId]
+
+    suspend fun setChainProgress(alarmId: Long, progress: ChainProgress?) {
+        dataStore.edit { preferences ->
+            val all = decodeChainProgress(preferences[CHAIN_PROGRESS]).toMutableMap()
+            if (progress == null) all.remove(alarmId) else all[alarmId] = progress
+            preferences[CHAIN_PROGRESS] = json.encodeToString(chainProgressSerializer, all)
+        }
+    }
+
+    private val chainProgressSerializer =
+        MapSerializer(Long.serializer(), ChainProgress.serializer())
+
     companion object {
+        private val CHAIN_PROGRESS = stringPreferencesKey("einkChainProgress")
         private val CODE_SHEET = stringPreferencesKey("einkCodeSheet")
         private val RECENT_CELLS = stringPreferencesKey("einkRecentCells")
         private val BEACON_CONFIG = stringPreferencesKey("einkBeaconConfig")

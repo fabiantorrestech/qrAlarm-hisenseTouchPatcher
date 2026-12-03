@@ -11,10 +11,24 @@ This is a fork of [QRAlarm](https://github.com/sweakpl/qralarm-android) (GPL-3.0
 
 The beacon and headphone methods work hands-free: while a code-protected alarm rings, you don't have to tap **Stop** first.
 
+**Per alarm:** with **Require code sheet to stop** on, tick which extra methods count for that alarm (beacon, earbuds). The code sheet always works. Emergency is set under **Advanced settings**.
+
+**Special settings** (alarm editor → **Special settings**). These are this fork's own versions of the QRAlarm Pro features; Pro itself is closed source:
+| Setting | What it does | Needs |
+|---|---|---|
+| Block volume down | Volume-down and mute are ignored and the volume is put back while it rings | nothing |
+| Keep ringer on | Raises the alarm volume to at least 70% and gets through "total silence" Do Not Disturb | DND access |
+| Do not leave alarm | Home or app switching brings the alarm straight back | Accessibility service or "Display over other apps" |
+| Power-off guard | Closes the power menu while the alarm rings | Accessibility service |
+
+**Allow all with Shizuku** on that screen grants all of these at once. Power-off guard depends on how Touch OS draws its power menu, so test it once. A hard reset (long-press) can't be blocked.
+
+**Alarms chain** (alarm editor → **Alarms chain**): up to 5 follow-up rings, each 3–30 min after you stop the previous one. Every ring needs the same proof again. The emergency task ends the chain.
+
 The fork also adds:
 - **Shizuku one-tap grants:** notifications, Bluetooth, full-screen alarms, the battery-optimization exemption, background running and the standby bucket.
 - **Alarm guard:** a quiet persistent notification plus a health check every 15 minutes. It re-registers alarms the firmware dropped.
-- **E-ink theme:** pure black on white, with no navigation fades.
+- **E-ink theme:** pure black on white. Animations, ripples and screen transitions inside the app are off without Shizuku. For the rest of the system, set the 3 animation scales in Developer options to Off (or use the Shizuku button).
 - **Separate app id** (`com.sweak.qralarm.eink`), so it can be installed alongside upstream QRAlarm.
 
 ## First-time setup
@@ -31,9 +45,10 @@ The fork also adds:
    2. Hold the Touch Lite flat against the tag and tap **Pair beacon**.
    3. Tap the top entry in the list (the strongest signal) and keep holding for 5 seconds.
    4. Tap **Test** and walk to your bed. It must say "would keep ringing" there.
-5. **Headphones (optional):** turn the toggle on and keep the earbuds in another room. Don't leave them plugged in, or the method is off for that alarm.
+5. **Headphones (optional):** tick **Plug in wired earbuds** on the alarm and keep the earbuds in another room. Don't leave them plugged in, or the method is off for that alarm.
 6. **Keep alarms alive:**
-   1. Install and start [Shizuku](https://shizuku.rikka.app/), then tap **Grant everything with Shizuku** and allow the prompt.
+   1. Install and start [Shizuku](https://shizuku.rikka.app/). On Android 11 start it with **Wireless debugging** (Developer options), or once from a computer with adb. Then tap **Grant everything with Shizuku** and allow the prompt.
+      The screen shows each step as it runs and "Result: X of Y succeeded". If it fails, tap **Copy diagnostics** and send the text with your bug report.
    2. Optionally tap **Turn off system animations (e-ink)**.
    3. Leave **Alarm guard** on.
 7. Set a test alarm 2 minutes out, lock the screen and check that it rings and stops with each method.
@@ -50,6 +65,9 @@ adb shell pm grant $PKG android.permission.POST_NOTIFICATIONS      # Android 13+
 adb shell pm grant $PKG android.permission.BLUETOOTH_SCAN          # Android 12+
 adb shell pm grant $PKG android.permission.ACCESS_FINE_LOCATION    # needed for beacon scans
 adb shell pm grant $PKG android.permission.ACCESS_COARSE_LOCATION
+adb shell cmd notification allow_dnd $PKG                       # Keep ringer on
+adb shell appops set $PKG SYSTEM_ALERT_WINDOW allow             # Do not leave alarm
+# Power-off guard / Do not leave alarm: turn on "QRAlarm E-Ink guard" in Settings → Accessibility
 ```
 
 Check the results:
@@ -96,6 +114,11 @@ To build locally, create `keystore.properties` (`storeFile`, `storePassword`, `k
 | Shizuku shell service and grants | `app/src/main/java/com/sweak/qralarm/eink/shizuku/` |
 | Guard service and health worker | `app/src/main/java/com/sweak/qralarm/eink/guard/` |
 | Setup screen | `app/src/main/java/com/sweak/qralarm/eink/setup/` |
+| Per-alarm options and editor sections | `app/src/main/java/com/sweak/qralarm/eink/alarm/` |
+| Volume floor / ringer keeper | `app/src/main/java/com/sweak/qralarm/eink/ringing/` |
+| Power-off guard and do-not-leave | `app/src/main/java/com/sweak/qralarm/eink/accessibility/` |
+| Alarms chain | `app/src/main/java/com/sweak/qralarm/eink/chain/` |
+| App-wide animation switch-off | `app/src/main/java/com/sweak/qralarm/eink/ui/EInkMotion.kt` |
 
 Upstream files were changed as little as possible: `EInkFork.USES_CAMERA = false` gates the camera paths, so upstream updates should still merge cleanly.
 

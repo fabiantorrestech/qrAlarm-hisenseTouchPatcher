@@ -1,0 +1,70 @@
+package com.sweak.qralarm.eink.chain
+
+import com.sweak.qralarm.core.domain.alarm.AlarmDismissListener
+import com.sweak.qralarm.core.domain.alarm.AlarmNotifier
+import com.sweak.qralarm.core.domain.alarm.AlarmScheduler
+import com.sweak.qralarm.core.domain.alarm.AlarmsRepository
+import com.sweak.qralarm.core.domain.alarm.DismissAlarm
+import com.sweak.qralarm.eink.settings.EInkSettingsRepository
+import java.time.Clock
+import java.time.Instant
+import javax.inject.Inject
+
+/**
+ * E-ink fork: "Alarms chain". After a chained alarm is stopped, it rings again after each of its
+ * follow-up delays, so going back to bed doesn't work. A follow-up ring is scheduled exactly like
+ * a snooze (without using one up), so boot rescheduling, the guard and the home screen already
+ * know how to handle it.
+ */
+class AlarmChain @Inject constructor(
+    private val alarmsRepository: AlarmsRepository,
+    private val alarmScheduler: AlarmScheduler,
+    private val alarmNotifier: AlarmNotifier,
+    private val settings: EInkSettingsRepository,
+    private val clock: Clock
+) : AlarmDismissListener {
+
+    override suspend fun onAlarmDismissed(alarmId: Long, reason: DismissAlarm.Reason) {
+        val continuesChain = reason == DismissAlarm.Reason.CodeScanned ||
+                reason == DismissAlarm.Reason.StoppedWithoutCode
+        if (!continuesChain) {
+            settings.setChainProgress(alarmId, null)
+            return
+        }
+
+        val alarm = alarmsRepository.getAlarm(alarmId = alarmId) ?: return
+        val now = clock.millis()
+        val decision = ChainPlanner.onStopped(
+            delaysMinutes = if (alarm.isUsingCode) alarm.einkOptions.chainDelaysMinutes else emptyList(),
+            progress = settings.getChainProgress(alarmId),
+            nowMillis = now
+        )
+
+        when (decision) {
+            is ChainPlanner.Decision.Finish -> settings.setChainProgress(alarmId, null)
+            is ChainPlanner.Decision.RingAgain -> {
+                alarmsRepository.addOrEditAlarm(
+                    alarm = alarm.copy(
+                        snoozeConfig = alarm.snoozeConfig.copy(
+                            isAlarmSnoozed = true,
+                            nextSnoozedAlarmTimeInMillis = decision.ringAtMillis
+                        )
+                    )
+                )
+                alarmScheduler.setAlarm(
+                    alarmId = alarmId,
+                    alarmTimeInMillis = decision.ringAtMillis,
+                    isSnoozeAlarm = true
+                )
+                val ringAt = Instant.ofEpochMilli(decision.ringAtMillis).atZone(clock.zone)
+                alarmNotifier.showUpcomingAlarmNotification(
+                    alarmId = alarmId,
+                    alarmHourOfDay = ringAt.hour,
+                    alarmMinute = ringAt.minute,
+                    isSnoozeAlarm = true
+                )
+                settings.setChainProgress(alarmId, decision.progress)
+            }
+        }
+    }
+}

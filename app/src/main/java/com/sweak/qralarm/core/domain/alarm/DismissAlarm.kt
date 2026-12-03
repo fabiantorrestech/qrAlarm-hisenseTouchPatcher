@@ -8,7 +8,9 @@ class DismissAlarm @Inject constructor(
     private val alarmsRepository: AlarmsRepository,
     private val disableAlarm: DisableAlarm,
     private val advanceAlarmToNextOccurrence: AdvanceAlarmToNextOccurrence,
-    private val userDataRepository: UserDataRepository
+    private val userDataRepository: UserDataRepository,
+    // E-ink fork: the alarms chain listens here; empty in upstream's tests.
+    private val dismissListeners: Set<@JvmSuppressWildcards AlarmDismissListener> = emptySet()
 ) {
     suspend operator fun invoke(alarmId: Long, reason: Reason): Result {
         val alarm = alarmsRepository.getAlarm(alarmId = alarmId)
@@ -18,11 +20,15 @@ class DismissAlarm @Inject constructor(
             return Result.Finished
         }
 
-        return when (reason) {
+        val result = when (reason) {
             Reason.StoppedWithoutCode, Reason.CodeScanned -> dismissRingingAlarm(alarm)
             Reason.CodeScannedBeforeAlarmFired -> dismissBeforeAlarmFired(alarm)
             Reason.EmergencyTaskCompleted -> dismissWithEmergencyTask(alarm)
         }
+
+        dismissListeners.forEach { it.onAlarmDismissed(alarmId, reason) }
+
+        return result
     }
 
     private suspend fun dismissRingingAlarm(alarm: Alarm): Result {
