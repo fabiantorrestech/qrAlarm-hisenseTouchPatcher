@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -28,7 +29,9 @@ import com.sweak.qralarm.core.domain.user.model.Theme
 import com.sweak.qralarm.core.navigation.Navigator
 import com.sweak.qralarm.core.navigation.rememberNavigationState
 import com.sweak.qralarm.core.navigation.routes.AlarmRoute
+import com.sweak.qralarm.eink.alarm.EInkAlarmOptions
 import com.sweak.qralarm.eink.disarm.HandsFreeDisarm
+import com.sweak.qralarm.eink.ringing.EInkRingingGuard
 import com.sweak.qralarm.eink.disarm.LocalHandsFreeHint
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CancellationException
@@ -57,6 +60,9 @@ class AlarmActivity : FragmentActivity() {
 
     @Inject
     lateinit var handsFreeDisarm: HandsFreeDisarm
+
+    @Inject
+    lateinit var eInkRingingGuard: EInkRingingGuard
 
     private var alarmId: Long = 0L
     private var isLaunchedFromMainActivity: Boolean = false
@@ -116,6 +122,44 @@ class AlarmActivity : FragmentActivity() {
         listenForHandsFreeDisarm()
     }
 
+    /** E-ink fork: this alarm's options while it rings, else null. */
+    private fun ringingOptions(): EInkAlarmOptions? =
+        eInkRingingGuard.ringingAlarm.value?.takeIf { it.alarmId == alarmId }?.options
+
+    // E-ink fork: Block volume down / Keep ringer on.
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val options = ringingOptions()
+        if (options != null &&
+            (options.isBlockVolumeDownEnabled || options.isKeepRingerOnEnabled) &&
+            (event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN || event.keyCode == KeyEvent.KEYCODE_VOLUME_MUTE)
+        ) {
+            return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    // E-ink fork: Do not leave alarm. Android may hold the relaunch for a few seconds after Home;
+    // the accessibility service (or "display over other apps") lets it through.
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (ringingOptions()?.isDoNotLeaveEnabled == true && !isAlarmFinishing) {
+            window.decorView.postDelayed({
+                if (ringingOptions()?.isDoNotLeaveEnabled == true && !isAlarmFinishing) {
+                    try {
+                        startActivity(
+                            Intent(this, AlarmActivity::class.java).apply {
+                                putExtra(EXTRA_ALARM_ID, alarmId)
+                                putExtra(EXTRA_LAUNCHED_FROM_MAIN_ACTIVITY, isLaunchedFromMainActivity)
+                                addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+                            }
+                        )
+                    } catch (_: Exception) {
+                    }
+                }
+            }, 300)
+        }
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
 
@@ -132,18 +176,19 @@ class AlarmActivity : FragmentActivity() {
             // Re-arms on every ring (including after a snooze) and stops listening as soon as the
             // alarm stops ringing for any other reason:
             alarmsRepository.getAlarmFlow(alarmId = alarmId)
-                .map { it.isAlarmRunning && it.isUsingCode }
+                // The alarm's own options decide which hands-free methods count:
+                .map { if (it.isAlarmRunning && it.isUsingCode) it.einkOptions else null }
                 .distinctUntilChanged()
-                .collectLatest { isRingingWithCode ->
-                    if (!isRingingWithCode) {
+                .collectLatest { options ->
+                    if (options == null) {
                         handsFreeHint = null
                         return@collectLatest
                     }
 
-                    handsFreeHint = HandsFreeDisarm.hintFor(handsFreeDisarm.availableMethods())
+                    handsFreeHint = HandsFreeDisarm.hintFor(handsFreeDisarm.availableMethods(options))
 
                     try {
-                        handsFreeDisarm.awaitDisarm()
+                        handsFreeDisarm.awaitDisarm(options)
                     } catch (exception: CancellationException) {
                         throw exception
                     } catch (_: Exception) {

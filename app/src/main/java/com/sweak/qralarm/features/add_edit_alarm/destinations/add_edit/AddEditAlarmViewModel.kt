@@ -403,6 +403,10 @@ class AddEditAlarmViewModel @AssistedInject constructor(
                 }
             }
 
+            is AddEditAlarmScreenUserEvent.EInkOptionsChanged -> {
+                alarmDraftHandle.updateDraft { draft -> draft.withEInkOptions(event.transform) }
+            }
+
             is AddEditAlarmScreenUserEvent.CodeEnabledChanged -> {
                 alarmDraftHandle.updateDraft { draft ->
                     draft.copy(isCodeEnabled = event.isEnabled)

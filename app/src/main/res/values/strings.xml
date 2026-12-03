@@ -280,4 +280,7 @@
     <string name="backup_not_recognized">This file is not a QRAlarm backup.</string>
     <string name="backup_too_new">This backup was made with a newer version of QRAlarm. Update the app and try again.</string>
     <string name="backup_import_failed">Couldn\'t read the backup. Please try again.</string>
+    <!-- E-ink fork -->
+    <string name="eink_accessibility_label" translatable="false">QRAlarm E-Ink guard</string>
+    <string name="eink_accessibility_description" translatable="false">Only active while an alarm rings, and only for alarms where you turned on Power-off guard or Do not leave alarm. It closes the power menu and brings the alarm screen back. It reads nothing else and sends nothing anywhere.</string>
 </resources>

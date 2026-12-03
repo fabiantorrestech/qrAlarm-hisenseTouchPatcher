@@ -11,6 +11,7 @@ import android.os.IBinder
 import android.os.PowerManager
 import androidx.core.content.ContextCompat
 import com.sweak.qralarm.BuildConfig
+import com.sweak.qralarm.eink.accessibility.EInkAccessibilityService
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -142,6 +143,24 @@ class ShizukuGranter @Inject constructor(
             add("cmd appops set $packageName RUN_ANY_IN_BACKGROUND allow")
             add("am set-standby-bucket $packageName active")
         }
+    }
+
+    /**
+     * Access the per-alarm special settings use: Do Not Disturb access (Keep ringer on), "display
+     * over other apps" and the accessibility service (Power-off guard, Do not leave alarm).
+     */
+    fun specialFeatureCommands(): List<String> {
+        val component = EInkAccessibilityService.componentName(context).flattenToString()
+        return listOf(
+            "cmd notification allow_dnd $packageName",
+            "appops set $packageName SYSTEM_ALERT_WINDOW allow",
+            // Adds our service to the enabled list without removing anyone else's:
+            "s=\$(settings get secure enabled_accessibility_services); c=$component; " +
+                    "case \"\$s\" in *\"\$c\"*) ;; null|\"\") settings put secure " +
+                    "enabled_accessibility_services \"\$c\" ;; *) settings put secure " +
+                    "enabled_accessibility_services \"\$s:\$c\" ;; esac; " +
+                    "settings put secure accessibility_enabled 1"
+        )
     }
 
     /** Turns off Android's window/transition/animator animations (helps e-ink ghosting). */

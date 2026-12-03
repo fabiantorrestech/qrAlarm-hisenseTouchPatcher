@@ -1,6 +1,7 @@
 package com.sweak.qralarm.eink.disarm
 
 import androidx.compose.runtime.staticCompositionLocalOf
+import com.sweak.qralarm.eink.alarm.EInkAlarmOptions
 import com.sweak.qralarm.eink.beacon.BeaconConfig
 import com.sweak.qralarm.eink.beacon.BeaconProximity
 import com.sweak.qralarm.eink.beacon.BeaconScanner
@@ -30,15 +31,16 @@ class HandsFreeDisarm @Inject constructor(
 ) {
     enum class Method { Beacon, Headphones }
 
-    suspend fun availableMethods(): Set<Method> {
+    /** The hands-free methods [options] (the ringing alarm's own settings) allow right now. */
+    suspend fun availableMethods(options: EInkAlarmOptions): Set<Method> {
         val methods = mutableSetOf<Method>()
-        if (settings.isBeaconDisarmEnabled.first() &&
+        if (options.isBeaconDisarmEnabled &&
             settings.beaconConfig.first() != null &&
             beaconScanner.isReady()
         ) {
             methods += Method.Beacon
         }
-        if (settings.isHeadphoneDisarmEnabled.first() &&
+        if (options.isHeadphoneDisarmEnabled &&
             headsetPlugDetector.connectedWiredDeviceIds().isEmpty()
         ) {
             methods += Method.Headphones
@@ -47,8 +49,8 @@ class HandsFreeDisarm @Inject constructor(
     }
 
     /** Suspends until one of the available methods fires; never returns if none is available. */
-    suspend fun awaitDisarm(): Method {
-        val methods = availableMethods()
+    suspend fun awaitDisarm(options: EInkAlarmOptions): Method {
+        val methods = availableMethods(options)
         val beaconConfig = settings.beaconConfig.first()
 
         val flows = buildList {

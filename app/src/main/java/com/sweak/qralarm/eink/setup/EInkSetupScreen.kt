@@ -155,10 +155,9 @@ fun EInkSetupScreen(
                             "the alarm. Distance can't be measured reliably, so it only " +
                             "counts when the device is practically touching the tag."
                 )
-                ToggleRow(
-                    title = "Stop alarms with the beacon",
-                    checked = state.isBeaconDisarmEnabled,
-                    onCheckedChange = viewModel::onBeaconDisarmToggled
+                Text(
+                    "Pair it here, then tick \"Hold on beacon\" on each alarm that should accept it.",
+                    fontWeight = FontWeight.Bold
                 )
 
                 if (!state.isBleSupported) {
@@ -251,10 +250,9 @@ fun EInkSetupScreen(
                             "alarm. Bluetooth headphones don't count. If headphones are already " +
                             "plugged in when the alarm starts, this method is off for that alarm."
                 )
-                ToggleRow(
-                    title = "Stop alarms by plugging in headphones",
-                    checked = state.isHeadphoneDisarmEnabled,
-                    onCheckedChange = viewModel::onHeadphoneDisarmToggled
+                Text(
+                    "Tick \"Plug in wired earbuds\" on each alarm that should accept it.",
+                    fontWeight = FontWeight.Bold
                 )
                 Text("Headphones plugged in right now: " + if (state.areHeadphonesConnected) "yes" else "no")
             }

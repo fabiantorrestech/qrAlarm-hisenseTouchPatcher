@@ -141,10 +141,15 @@ fun MainNavContent(
             )
         }
 
-        entry<SpecialAlarmSettingsRoute> {
+        entry<SpecialAlarmSettingsRoute>(
+            metadata = SharedViewModelStoreNavEntryDecorator.parent(ADD_EDIT_ALARM_CONTENT_KEY)
+        ) { route ->
+            // E-ink fork: these settings work now (per alarm), so the screen edits the shared draft.
+            val addEditAlarmFlowViewModel = addEditAlarmFlowViewModel(route.idOfAlarmToEdit)
+
             SpecialAlarmSettingsScreen(
-                onCancelClicked = { navigator.goBack() },
-                onRedirectToQRAlarmPro = { navigator.navigate(QRAlarmProRoute) }
+                alarmDraftHandle = addEditAlarmFlowViewModel,
+                onCancelClicked = { navigator.goBack() }
             )
         }
 

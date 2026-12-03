@@ -98,7 +98,10 @@ import com.sweak.qralarm.features.add_edit_alarm.destinations.add_edit.component
 import com.sweak.qralarm.features.add_edit_alarm.destinations.add_edit.components.QRAlarmTimePicker
 import com.sweak.qralarm.features.add_edit_alarm.model.AlarmDraft
 import com.sweak.qralarm.features.alarm.components.TimeTickReceiver
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import com.sweak.qralarm.eink.EInkFork
+import com.sweak.qralarm.eink.alarm.EInkAlarmEditorViewModel
+import com.sweak.qralarm.eink.alarm.EInkDisarmMethodsSection
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
@@ -118,6 +121,8 @@ fun AddEditAlarmScreen(
     onAlarmDeleted: () -> Unit
 ) {
     val addEditAlarmScreenState by addEditAlarmViewModel.state.collectAsStateWithLifecycle()
+    val eInkAlarmEditorViewModel = hiltViewModel<EInkAlarmEditorViewModel>()
+    val isBeaconPaired by eInkAlarmEditorViewModel.isBeaconPaired.collectAsStateWithLifecycle()
 
     val audioPickerLauncher = rememberLauncherForActivityResult(
         contract = object : ActivityResultContracts.GetContent() {
@@ -264,6 +269,7 @@ fun AddEditAlarmScreen(
 
     AddEditAlarmScreenContent(
         state = addEditAlarmScreenState,
+        isBeaconPaired = isBeaconPaired,
         onEvent = { event ->
             when (event) {
                 is AddEditAlarmScreenUserEvent.ConfirmDiscardAlarmChanges -> onCancelClicked()
@@ -358,6 +364,7 @@ fun AddEditAlarmScreen(
 @Composable
 private fun AddEditAlarmScreenContent(
     state: AddEditAlarmState,
+    isBeaconPaired: Boolean = false,
     onEvent: (AddEditAlarmScreenUserEvent) -> Unit
 ) {
     Scaffold(
@@ -592,19 +599,15 @@ private fun AddEditAlarmScreenContent(
                             compactHeight = true
                         )
 
-                        // E-ink fork: no camera, so no QR codes to assign. The alarm is stopped
-                        // with the printed code sheet, or hands-free (Menu → E-ink device setup).
+                        // E-ink fork: no camera, so no QR codes to assign. Choose per alarm how it
+                        // can be stopped; the printed code sheet always works.
                         if (!EInkFork.USES_CAMERA && state.draft.isCodeEnabled) {
-                            Text(
-                                text = "Stop it by typing the code from a random cell of your " +
-                                        "printed code sheet, or hands-free with your beacon or " +
-                                        "earbuds if enabled in Menu → E-ink device setup.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                modifier = Modifier.padding(
-                                    start = MaterialTheme.space.medium,
-                                    end = MaterialTheme.space.medium,
-                                    bottom = MaterialTheme.space.medium
-                                )
+                            EInkDisarmMethodsSection(
+                                options = state.draft.einkOptions,
+                                isBeaconPaired = isBeaconPaired,
+                                onOptionsChanged = { transform ->
+                                    onEvent(AddEditAlarmScreenUserEvent.EInkOptionsChanged(transform))
+                                }
                             )
                         }
 

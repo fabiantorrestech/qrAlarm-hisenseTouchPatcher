@@ -52,7 +52,6 @@ data class EInkSetupState(
     val isGenerateConfirmVisible: Boolean = false,
     // Beacon
     val beaconConfig: BeaconConfig? = null,
-    val isBeaconDisarmEnabled: Boolean = true,
     val isBleSupported: Boolean = true,
     val hasBlePermissions: Boolean = false,
     val isBluetoothOn: Boolean = false,
@@ -66,7 +65,6 @@ data class EInkSetupState(
     val testIsTouching: Boolean = false,
     val beaconMessage: String? = null,
     // Headphones
-    val isHeadphoneDisarmEnabled: Boolean = false,
     val areHeadphonesConnected: Boolean = false,
     // Reliability
     val isGuardServiceEnabled: Boolean = true,
@@ -121,12 +119,6 @@ class EInkSetupViewModel @Inject constructor(
         }
         viewModelScope.launch {
             settings.beaconConfig.collect { config -> _state.update { it.copy(beaconConfig = config) } }
-        }
-        viewModelScope.launch {
-            settings.isBeaconDisarmEnabled.collect { e -> _state.update { it.copy(isBeaconDisarmEnabled = e) } }
-        }
-        viewModelScope.launch {
-            settings.isHeadphoneDisarmEnabled.collect { e -> _state.update { it.copy(isHeadphoneDisarmEnabled = e) } }
         }
         viewModelScope.launch {
             settings.isGuardServiceEnabled.collect { e -> _state.update { it.copy(isGuardServiceEnabled = e) } }
@@ -238,10 +230,6 @@ class EInkSetupViewModel @Inject constructor(
     }
 
     // ---- Beacon ----
-
-    fun onBeaconDisarmToggled(enabled: Boolean) {
-        viewModelScope.launch { settings.setBeaconDisarmEnabled(enabled) }
-    }
 
     fun onStartPairing() {
         if (_state.value.isAlarmActive) {
@@ -403,10 +391,6 @@ class EInkSetupViewModel @Inject constructor(
         if (beaconScanner.isLocationOnIfRequired()) "" else " and Location"
 
     // ---- Headphones ----
-
-    fun onHeadphoneDisarmToggled(enabled: Boolean) {
-        viewModelScope.launch { settings.setHeadphoneDisarmEnabled(enabled) }
-    }
 
     // ---- Reliability ----
 

@@ -3,6 +3,8 @@ package com.sweak.qralarm.eink.guard
 import android.content.Context
 import androidx.work.Worker
 import androidx.work.WorkerParameters
+import com.sweak.qralarm.core.domain.alarm.AlarmsRepository
+import com.sweak.qralarm.eink.accessibility.EInkAccessibilityService
 import com.sweak.qralarm.eink.settings.EInkSettingsRepository
 import com.sweak.qralarm.eink.shizuku.ShizukuGranter
 import dagger.hilt.EntryPoint
@@ -27,6 +29,7 @@ class AlarmHealthWorker(
         fun alarmGuard(): AlarmGuard
         fun shizukuGranter(): ShizukuGranter
         fun eInkSettingsRepository(): EInkSettingsRepository
+        fun alarmsRepository(): AlarmsRepository
     }
 
     // Worker.doWork runs on WorkManager's background executor, so blocking here is fine.
@@ -43,6 +46,20 @@ class AlarmHealthWorker(
             try {
                 dependencies.shizukuGranter().reapplyQuietlyIfNeeded()
             } catch (_: Throwable) { /* Shizuku went away */
+            }
+            // Android turns accessibility services off after some updates and crashes; switch
+            // ours back on if an enabled alarm uses Power-off guard or Do not leave alarm:
+            try {
+                val needsService = dependencies.alarmsRepository().getAllAlarms().first().any {
+                    it.isAlarmEnabled && it.isUsingCode && it.einkOptions.needsAccessibilityService
+                }
+                val granter = dependencies.shizukuGranter()
+                if (needsService && !EInkAccessibilityService.isEnabled(applicationContext) &&
+                    granter.status() == ShizukuGranter.Status.Ready
+                ) {
+                    granter.runCommands(granter.specialFeatureCommands())
+                }
+            } catch (_: Throwable) {
             }
         }
 

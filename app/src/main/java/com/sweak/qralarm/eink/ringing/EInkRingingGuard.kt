@@ -1,0 +1,151 @@
+package com.sweak.qralarm.eink.ringing
+
+import android.app.NotificationManager
+import android.content.Context
+import android.media.AudioManager
+import com.sweak.qralarm.core.domain.alarm.Alarm
+import com.sweak.qralarm.eink.alarm.EInkAlarmOptions
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import javax.inject.Inject
+import javax.inject.Singleton
+import kotlin.math.ceil
+
+/**
+ * E-ink fork: the alarm-side half of the Pro-style options, active only while an alarm rings.
+ *
+ * - Block volume down: the alarm stream can't drop below the level it started ringing at.
+ * - Keep ringer on: ringer mode is forced to normal, the alarm volume to at least 70%, and Do Not
+ *   Disturb "total silence" is relaxed to "alarms only" (needs DND access). All restored after.
+ *
+ * It also publishes which alarm is ringing, for the accessibility service and the alarm screen.
+ */
+@Singleton
+class EInkRingingGuard @Inject constructor(
+    @param:ApplicationContext private val context: Context,
+    private val audioManager: AudioManager
+) {
+    data class RingingAlarm(val alarmId: Long, val options: EInkAlarmOptions)
+
+    private val _ringingAlarm = MutableStateFlow<RingingAlarm?>(null)
+    val ringingAlarm: StateFlow<RingingAlarm?> = _ringingAlarm.asStateFlow()
+
+    private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
+    private var enforceJob: Job? = null
+
+    private var originalAlarmVolume: Int? = null
+    private var originalRingerMode: Int? = null
+    private var originalInterruptionFilter: Int? = null
+
+    /** Call right after the ringing session started (so a custom alarm volume is already set). */
+    fun start(alarm: Alarm) {
+        stop()
+        val options = alarm.einkOptions
+        _ringingAlarm.value = RingingAlarm(alarm.alarmId, options)
+
+        if (!options.isBlockVolumeDownEnabled && !options.isKeepRingerOnEnabled) return
+
+        val maxVolume = audioManager.getStreamMaxVolume(AudioManager.STREAM_ALARM)
+        val startVolume = audioManager.getStreamVolume(AudioManager.STREAM_ALARM)
+        val floor = if (options.isKeepRingerOnEnabled) {
+            maxOf(startVolume, ceil(maxVolume * KEEP_RINGER_ON_MIN_VOLUME_FRACTION).toInt())
+        } else {
+            startVolume
+        }
+
+        if (options.isKeepRingerOnEnabled) {
+            relaxDoNotDisturb()
+            forceNormalRinger()
+        }
+        if (startVolume < floor) {
+            originalAlarmVolume = startVolume
+            setAlarmVolume(floor)
+        }
+
+        // Polling instead of listening for volume broadcasts: it also catches changes made by
+        // other apps and works the same on every Android version.
+        enforceJob = scope.launch {
+            while (isActive) {
+                delay(ENFORCE_INTERVAL_MILLIS)
+                if (audioManager.getStreamVolume(AudioManager.STREAM_ALARM) < floor) {
+                    setAlarmVolume(floor)
+                }
+                if (options.isKeepRingerOnEnabled) forceNormalRinger()
+            }
+        }
+    }
+
+    /** Call before the ringing session stops; puts back everything [start] changed. */
+    fun stop() {
+        enforceJob?.cancel()
+        enforceJob = null
+        _ringingAlarm.value = null
+
+        originalAlarmVolume?.let { setAlarmVolume(it) }
+        originalAlarmVolume = null
+
+        originalRingerMode?.let {
+            try {
+                audioManager.ringerMode = it
+            } catch (_: SecurityException) {
+            }
+        }
+        originalRingerMode = null
+
+        originalInterruptionFilter?.let { filter ->
+            try {
+                notificationManager()?.setInterruptionFilter(filter)
+            } catch (_: SecurityException) {
+            }
+        }
+        originalInterruptionFilter = null
+    }
+
+    private fun forceNormalRinger() {
+        val mode = audioManager.ringerMode
+        if (mode == AudioManager.RINGER_MODE_NORMAL) return
+        try {
+            audioManager.ringerMode = AudioManager.RINGER_MODE_NORMAL
+            if (originalRingerMode == null) originalRingerMode = mode
+        } catch (_: SecurityException) {
+            // Leaving silent mode can require Do Not Disturb access; the alarm stream still plays.
+        }
+    }
+
+    private fun relaxDoNotDisturb() {
+        val notificationManager = notificationManager() ?: return
+        if (!notificationManager.isNotificationPolicyAccessGranted) return
+        val filter = notificationManager.currentInterruptionFilter
+        if (filter == NotificationManager.INTERRUPTION_FILTER_NONE) {
+            try {
+                notificationManager.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_ALARMS)
+                originalInterruptionFilter = filter
+            } catch (_: SecurityException) {
+            }
+        }
+    }
+
+    private fun setAlarmVolume(level: Int) {
+        try {
+            audioManager.setStreamVolume(AudioManager.STREAM_ALARM, level, 0)
+        } catch (_: SecurityException) {
+        }
+    }
+
+    private fun notificationManager(): NotificationManager? =
+        context.getSystemService(NotificationManager::class.java)
+
+    private companion object {
+        const val KEEP_RINGER_ON_MIN_VOLUME_FRACTION = 0.7
+        const val ENFORCE_INTERVAL_MILLIS = 400L
+    }
+}

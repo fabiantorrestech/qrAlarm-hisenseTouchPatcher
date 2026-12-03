@@ -77,6 +77,10 @@ sealed class AddEditAlarmScreenUserEvent {
 
     data class VibrationsEnabledChanged(val areEnabled: Boolean) : AddEditAlarmScreenUserEvent()
     data class CodeEnabledChanged(val isEnabled: Boolean) : AddEditAlarmScreenUserEvent()
+    /** E-ink fork: change this alarm's e-ink options (disarm methods, special settings, chain). */
+    data class EInkOptionsChanged(
+        val transform: (com.sweak.qralarm.eink.alarm.EInkAlarmOptions) -> com.sweak.qralarm.eink.alarm.EInkAlarmOptions
+    ) : AddEditAlarmScreenUserEvent()
     data class AssignCodeDialogVisible(val isVisible: Boolean) : AddEditAlarmScreenUserEvent()
     data class EditCodeNameDialogVisible(val isVisible: Boolean) : AddEditAlarmScreenUserEvent()
     data object TryScanSpecificCode : AddEditAlarmScreenUserEvent()
