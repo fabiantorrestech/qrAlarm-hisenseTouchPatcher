@@ -116,6 +116,13 @@ class AlarmActivity : FragmentActivity() {
         listenForHandsFreeDisarm()
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+
+        isLaunchedFromMainActivity =
+            intent.extras?.getBoolean(EXTRA_LAUNCHED_FROM_MAIN_ACTIVITY) == true
+    }
+
     /**
      * E-ink fork: while a code-protected alarm rings, holding the device on the paired beacon or
      * plugging in wired headphones stops it, without tapping Stop first.

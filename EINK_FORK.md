@@ -27,7 +27,7 @@ The fork also adds:
    3. Cut along the corner marks and keep the sheet in another room.
    4. **Delete the PDF from the Touch Lite.** Don't screenshot or photograph the codes, or you'd only be cheating yourself.
 4. **Beacon (optional):**
-   1. Allow Bluetooth access.
+   1. Allow Bluetooth and location access, and turn Location on (Android hides beacon adverts otherwise).
    2. Hold the Touch Lite flat against the tag and tap **Pair beacon**.
    3. Tap the top entry in the list (the strongest signal) and keep holding for 5 seconds.
    4. Tap **Test** and walk to your bed. It must say "would keep ringing" there.
@@ -48,7 +48,8 @@ adb shell cmd appops set $PKG RUN_ANY_IN_BACKGROUND allow
 adb shell am set-standby-bucket $PKG active
 adb shell pm grant $PKG android.permission.POST_NOTIFICATIONS      # Android 13+
 adb shell pm grant $PKG android.permission.BLUETOOTH_SCAN          # Android 12+
-adb shell pm grant $PKG android.permission.ACCESS_FINE_LOCATION    # Android 11 and older
+adb shell pm grant $PKG android.permission.ACCESS_FINE_LOCATION    # needed for beacon scans
+adb shell pm grant $PKG android.permission.ACCESS_COARSE_LOCATION
 ```
 
 Check the results:

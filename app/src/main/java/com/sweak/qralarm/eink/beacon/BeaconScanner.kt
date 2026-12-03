@@ -41,9 +41,17 @@ class BeaconScanner @Inject constructor(
 
     val requiredPermissions: Array<String>
         get() = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            arrayOf(Manifest.permission.BLUETOOTH_SCAN)
+            // Location too: without it Android hides iBeacon/Eddystone adverts from scans.
+            arrayOf(
+                Manifest.permission.BLUETOOTH_SCAN,
+                Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.ACCESS_COARSE_LOCATION
+            )
         } else {
-            arrayOf(Manifest.permission.ACCESS_FINE_LOCATION)
+            arrayOf(
+                Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.ACCESS_COARSE_LOCATION
+            )
         }
 
     fun isSupported(): Boolean =
@@ -58,7 +66,6 @@ class BeaconScanner @Inject constructor(
 
     /** Before Android 12, BLE scan results are only delivered while location services are on. */
     fun isLocationOnIfRequired(): Boolean {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) return true
         val locationManager =
             context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return false
         return LocationManagerCompat.isLocationEnabled(locationManager)

@@ -72,7 +72,8 @@ fun CodeChallengeScreen(
         onSkipCell = viewModel::onSkipCell,
         onStopWithoutSheet = viewModel::onStopWithoutSheet,
         onCloseClicked = onCloseClicked,
-        onEmergencyClicked = onEmergencyClicked
+        // Respect the alarm's own "emergency task" setting, like upstream's AlarmScreen does:
+        onEmergencyClicked = onEmergencyClicked.takeIf { state.isEmergencyAvailable }
     )
 }
 

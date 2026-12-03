@@ -22,10 +22,10 @@
     <!-- E-ink fork: always-on alarm guard service -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
 
-    <!-- E-ink fork: BLE beacon disarm. Android 12+ scans without location access. -->
+    <!-- E-ink fork: BLE beacon disarm. No "neverForLocation" flag: Android filters iBeacon and
+         Eddystone adverts out of scans that use it, so location access is needed on every version. -->
     <uses-permission
         android:name="android.permission.BLUETOOTH_SCAN"
-        android:usesPermissionFlags="neverForLocation"
         tools:targetApi="31" />
     <uses-permission
         android:name="android.permission.BLUETOOTH"
@@ -33,9 +33,8 @@
     <uses-permission
         android:name="android.permission.BLUETOOTH_ADMIN"
         android:maxSdkVersion="30" />
-    <uses-permission
-        android:name="android.permission.ACCESS_FINE_LOCATION"
-        android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
 
     <!-- The Hisense Touch Lite has no camera: the app must still install and run. -->
     <uses-feature

@@ -2,6 +2,7 @@ package com.sweak.qralarm.eink.shizuku
 
 import androidx.annotation.Keep
 import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 import kotlin.system.exitProcess
 
 /**
@@ -20,10 +21,21 @@ class ShellUserService : IShellService.Stub() {
             val process = ProcessBuilder("sh", "-c", command)
                 .redirectErrorStream(true)
                 .start()
-            val output = process.inputStream.bufferedReader().use { it.readText() }
+            // Read on another thread so a hung command can't block past the timeout:
+            val output = StringBuilder()
+            val reader = thread(isDaemon = true) {
+                try {
+                    val text = process.inputStream.bufferedReader().use { it.readText() }
+                    synchronized(output) { output.append(text) }
+                } catch (_: Exception) {
+                }
+            }
             val finished = process.waitFor(15, TimeUnit.SECONDS)
+            if (!finished) process.destroyForcibly()
+            reader.join(1_000)
             val exitCode = if (finished) process.exitValue() else -1
-            "$exitCode\n${output.trim()}"
+            val text = synchronized(output) { output.toString().trim() }
+            "$exitCode\n${if (finished) text else "Timed out. $text".trim()}"
         } catch (exception: Exception) {
             "-1\n${exception.message ?: exception.javaClass.simpleName}"
         }

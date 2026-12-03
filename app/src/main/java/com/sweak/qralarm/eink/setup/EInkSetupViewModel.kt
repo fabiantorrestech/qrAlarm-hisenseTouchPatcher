@@ -418,7 +418,7 @@ class EInkSetupViewModel @Inject constructor(
                 if (shizukuGranter.requestPermission()) {
                     shizukuGranter.runCommands(commands())
                 } else {
-                    listOf(ShizukuGranter.CommandResult("Shizuku", -1, "Shizuku isn't running or wasn't allowed."))
+                    listOf(ShizukuGranter.CommandResult("Shizuku", -1, "Shizuku isn't running or wasn't allowed. If you denied it before, open the Shizuku app and allow QRAlarm E-Ink there."))
                 }
             } catch (throwable: Throwable) {
                 listOf(ShizukuGranter.CommandResult("Shizuku", -1, throwable.message ?: "Failed"))

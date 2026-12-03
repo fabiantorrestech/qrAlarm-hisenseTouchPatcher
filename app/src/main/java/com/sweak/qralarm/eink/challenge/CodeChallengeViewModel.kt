@@ -2,6 +2,7 @@ package com.sweak.qralarm.eink.challenge
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.sweak.qralarm.core.domain.alarm.AlarmsRepository
 import com.sweak.qralarm.core.domain.alarm.DismissAlarm
 import com.sweak.qralarm.eink.EInkFork
 import com.sweak.qralarm.eink.codesheet.CodeChallengePicker
@@ -27,7 +28,8 @@ data class CodeChallengeState(
     val input: String = "",
     val wrongAttempts: Int = 0,
     val message: String? = null,
-    val isDisarming: Boolean = false
+    val isDisarming: Boolean = false,
+    val isEmergencyAvailable: Boolean = false
 )
 
 sealed interface CodeChallengeEvent {
@@ -39,6 +41,7 @@ class CodeChallengeViewModel @AssistedInject constructor(
     @Assisted private val idOfAlarm: Long,
     @Assisted private val isDisablingBeforeAlarmFired: Boolean,
     private val dismissAlarm: DismissAlarm,
+    private val alarmsRepository: AlarmsRepository,
     private val settings: EInkSettingsRepository
 ) : ViewModel() {
 
@@ -57,6 +60,10 @@ class CodeChallengeViewModel @AssistedInject constructor(
 
     init {
         viewModelScope.launch {
+            val isEmergencyAvailable = !isDisablingBeforeAlarmFired &&
+                    alarmsRepository.getAlarm(alarmId = idOfAlarm)?.isEmergencyTaskEnabled == true
+            _state.update { it.copy(isEmergencyAvailable = isEmergencyAvailable) }
+
             val loadedSheet = settings.codeSheet.first()
             sheet = loadedSheet
 

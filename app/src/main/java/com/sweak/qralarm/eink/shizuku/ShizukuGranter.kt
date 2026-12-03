@@ -91,6 +91,8 @@ class ShizukuGranter @Inject constructor(
     suspend fun requestPermission(): Boolean {
         if (status() == Status.Ready) return true
         if (status() != Status.PermissionNeeded) return false
+        // Denied with "don't ask again": Shizuku shows nothing and never calls back.
+        if (Shizuku.shouldShowRequestPermissionRationale()) return false
 
         return withTimeoutOrNull(120_000L) {
             suspendCancellableCoroutine { continuation ->
@@ -120,9 +122,9 @@ class ShizukuGranter @Inject constructor(
         }
         if (sdk >= Build.VERSION_CODES.S) {
             add("pm grant $packageName ${Manifest.permission.BLUETOOTH_SCAN}")
-        } else {
-            add("pm grant $packageName ${Manifest.permission.ACCESS_FINE_LOCATION}")
         }
+        add("pm grant $packageName ${Manifest.permission.ACCESS_COARSE_LOCATION}")
+        add("pm grant $packageName ${Manifest.permission.ACCESS_FINE_LOCATION}")
         if (sdk == Build.VERSION_CODES.S || sdk == Build.VERSION_CODES.S_V2) {
             add("appops set $packageName SCHEDULE_EXACT_ALARM allow")
         }
@@ -169,11 +171,9 @@ class ShizukuGranter @Inject constructor(
 
         val notificationsMissing = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
                 !isGranted(Manifest.permission.POST_NOTIFICATIONS)
-        val bluetoothMissing = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            !isGranted(Manifest.permission.BLUETOOTH_SCAN)
-        } else {
-            !isGranted(Manifest.permission.ACCESS_FINE_LOCATION)
-        }
+        val bluetoothMissing = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                !isGranted(Manifest.permission.BLUETOOTH_SCAN)) ||
+                !isGranted(Manifest.permission.ACCESS_FINE_LOCATION)
         val batteryMissing = !powerManager.isIgnoringBatteryOptimizations(packageName)
         val backgroundRestricted = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
                 activityManager.isBackgroundRestricted
@@ -183,8 +183,29 @@ class ShizukuGranter @Inject constructor(
 
     /** Re-applies the grants without any UI, only if Shizuku is already allowed. */
     suspend fun reapplyQuietlyIfNeeded(): List<CommandResult>? {
-        if (status() != Status.Ready || !isAnythingMissing()) return null
+        if (!isAnythingMissing()) return null
+        awaitBinder()
+        if (status() != Status.Ready) return null
         return runCommands(reliabilityCommands())
+    }
+
+    /** Shizuku hands its binder to this process asynchronously, shortly after start-up. */
+    private suspend fun awaitBinder() {
+        if (Shizuku.pingBinder()) return
+        withTimeoutOrNull(5_000L) {
+            suspendCancellableCoroutine { continuation ->
+                val listener = object : Shizuku.OnBinderReceivedListener {
+                    override fun onBinderReceived() {
+                        Shizuku.removeBinderReceivedListener(this)
+                        if (continuation.isActive) continuation.resume(Unit)
+                    }
+                }
+                continuation.invokeOnCancellation {
+                    Shizuku.removeBinderReceivedListener(listener)
+                }
+                Shizuku.addBinderReceivedListenerSticky(listener)
+            }
+        }
     }
 
     private fun isGranted(permission: String): Boolean =
