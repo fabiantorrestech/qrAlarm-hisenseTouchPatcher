@@ -2,6 +2,8 @@ package com.sweak.qralarm.core.designsystem.theme
 
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.LocalRippleConfiguration
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
@@ -83,6 +85,7 @@ val MaterialTheme.isQRAlarmTheme: Boolean
     @ReadOnlyComposable
     get() = LocalIsQRAlarmTheme.current
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun QRAlarmTheme(
     theme: Theme = Theme.Default,
@@ -109,8 +112,14 @@ fun QRAlarmTheme(
 
         MaterialTheme(
             colorScheme = colorScheme,
-            typography = Typography,
-            content = content
-        )
+            typography = Typography
+        ) {
+            if (IS_EINK_THEME_FORCED) {
+                // E-ink fork: no ripple effects; they smear on e-ink panels.
+                CompositionLocalProvider(LocalRippleConfiguration provides null, content = content)
+            } else {
+                content()
+            }
+        }
     }
 }

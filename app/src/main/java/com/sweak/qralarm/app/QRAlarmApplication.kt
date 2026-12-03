@@ -9,10 +9,12 @@ import androidx.work.Configuration
 import com.sweak.qralarm.R
 import com.sweak.qralarm.alarm.ALARM_NOTIFICATION_CHANNEL_ID
 import com.sweak.qralarm.alarm.ALARM_SET_INDICATION_NOTIFICATION_CHANNEL_ID
+import com.sweak.qralarm.core.designsystem.theme.IS_EINK_THEME_FORCED
 import com.sweak.qralarm.core.designsystem.theme.Jacarta
 import com.sweak.qralarm.eink.guard.AlarmGuard
 import com.sweak.qralarm.eink.settings.EInkSettingsRepository
 import com.sweak.qralarm.eink.shizuku.ShizukuGranter
+import com.sweak.qralarm.eink.ui.EInkMotion
 import com.sweak.qralarm.features.widget.QRAlarmWidgetUpdater
 import dagger.hilt.android.HiltAndroidApp
 import kotlinx.coroutines.CoroutineScope
@@ -44,6 +46,9 @@ class QRAlarmApplication : Application(), Configuration.Provider {
 
     override fun onCreate() {
         super.onCreate()
+
+        // E-ink fork: no animations anywhere in the app's own screens:
+        if (IS_EINK_THEME_FORCED) EInkMotion.install()
 
         createNotificationChannels()
         widgetUpdater.startObserving()
