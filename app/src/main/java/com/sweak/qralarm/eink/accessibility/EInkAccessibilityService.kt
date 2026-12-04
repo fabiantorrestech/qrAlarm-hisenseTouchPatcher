@@ -6,7 +6,6 @@ import android.app.Application
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -27,10 +26,13 @@ import javax.inject.Inject
  * Accessibility services may start activities from the background, which plain apps can't.
  *
  * Both run as one short sequence on the main thread ([runGuardStep]):
- * 1. Power menu only: close it with ACTION_CLOSE_SYSTEM_DIALOGS (Android 11 and lower), which
- *    can't reach the alarm screen. Global Back is used only on Android 12+ (that broadcast is
- *    blocked there) or when the menu is still open on a re-check: Back goes to the focused window,
- *    and the Hisense power menu doesn't take focus, so Back lands on the alarm screen.
+ * 1. Power menu only: global Back, then a re-check of all windows after a moment, and up to
+ *    [MAX_POWER_MENU_RETRIES] more Backs while the menu is still there. Back can land on the alarm
+ *    screen (the Hisense menu doesn't take focus); that screen ignores Back while ringing.
+ *    Never send ACTION_CLOSE_SYSTEM_DIALOGS here: on the Hisense Touch it crashed system_server
+ *    (soft reboot, 2026-12-04): "Error receiving broadcast Intent { act=CLOSE_SYSTEM_DIALOGS } in
+ *    GlobalActionsEpdVerticalView$3 ... IllegalArgumentException: View=GlobalActionsEpdVerticalView
+ *    not attached to window manager". A dismissed power menu leaves that receiver behind.
  * 2. Once the menu is gone, check the alarm screen is in front; if not, start it and re-check a
  *    few times. A burst of window events joins the running sequence instead of being dropped, so
  *    the alarm can't be left hidden by a debounce.
@@ -51,7 +53,7 @@ class EInkAccessibilityService : AccessibilityService() {
     private class GuardSequence(val alarmId: Long) {
         var reason: String = REASON_LEFT_APP
         var isPowerMenuOpen = false
-        var powerMenuClosedVia = ""
+        var powerMenuBacksSent = 0
         var powerMenuRetriesLeft = 0
         var bringBackAttemptsLeft = MAX_BRING_BACK_ATTEMPTS
         var bringBackAttemptsMade = 0
@@ -93,7 +95,9 @@ class EInkAccessibilityService : AccessibilityService() {
         val current = sequence?.takeIf { it.alarmId == alarmId } ?: GuardSequence(alarmId)
         current.reason = REASON_POWER_MENU
         current.isPowerMenuOpen = true
-        current.powerMenuClosedVia = closePowerMenuFirstTry()
+        // Back only; see the class comment for why there's no CLOSE_SYSTEM_DIALOGS broadcast.
+        performGlobalAction(GLOBAL_ACTION_BACK)
+        current.powerMenuBacksSent = 1
         current.powerMenuRetriesLeft = MAX_POWER_MENU_RETRIES
         current.bringBackAttemptsLeft = MAX_BRING_BACK_ATTEMPTS
         sequence = current
@@ -115,23 +119,6 @@ class EInkAccessibilityService : AccessibilityService() {
         handler.postDelayed(guardStep, LEFT_APP_CHECK_DELAY_MILLIS)
     }
 
-    /** Returns how it tried to close the menu, for the log. */
-    private fun closePowerMenuFirstTry(): String {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S && sendCloseSystemDialogs()) {
-            return "close_system_dialogs"
-        }
-        performGlobalAction(GLOBAL_ACTION_BACK)
-        return "back"
-    }
-
-    private fun sendCloseSystemDialogs(): Boolean = try {
-        @Suppress("DEPRECATION")
-        sendBroadcast(Intent(Intent.ACTION_CLOSE_SYSTEM_DIALOGS))
-        true
-    } catch (_: Exception) {
-        false
-    }
-
     private fun runGuardStep() {
         val current = sequence ?: return
         val ringing = ringingGuard.ringingAlarm.value
@@ -141,22 +128,20 @@ class EInkAccessibilityService : AccessibilityService() {
         }
 
         if (current.isPowerMenuOpen) {
+            // Unknown (null, no window list): the first Back counts as having closed it.
             val isShowing = isPowerMenuShowing()
-            // Unknown (no window list): one Back is tried, then it counts as closed.
-            val needsRetry = isShowing == true ||
-                    (isShowing == null && current.powerMenuClosedVia != "back")
-            if (needsRetry && current.powerMenuRetriesLeft > 0) {
+            if (isShowing == true && current.powerMenuRetriesLeft > 0) {
                 current.powerMenuRetriesLeft--
                 // The alarm screen ignores Back while ringing, so this can't send it away:
                 performGlobalAction(GLOBAL_ACTION_BACK)
-                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) sendCloseSystemDialogs()
-                current.powerMenuClosedVia = "back"
+                current.powerMenuBacksSent++
                 handler.postDelayed(guardStep, POWER_MENU_RECHECK_MILLIS)
                 return
             }
             current.isPowerMenuOpen = false
-            AlarmEventLog.log(this, "POWER_MENU_CLOSED") {
-                "alarmId=${current.alarmId} via=${current.powerMenuClosedVia} " +
+            val event = if (isShowing == true) "POWER_MENU_GAVE_UP" else "POWER_MENU_CLOSED"
+            AlarmEventLog.log(this, event) {
+                "alarmId=${current.alarmId} backs=${current.powerMenuBacksSent} " +
                         "stillShowing=$isShowing"
             }
         }
