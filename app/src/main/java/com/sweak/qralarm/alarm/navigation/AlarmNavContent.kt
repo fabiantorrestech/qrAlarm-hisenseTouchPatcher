@@ -16,6 +16,7 @@ import com.sweak.qralarm.core.navigation.routes.EmergencyRoute
 import com.sweak.qralarm.core.navigation.toEntries
 import com.sweak.qralarm.features.alarm.AlarmScreen
 import com.sweak.qralarm.eink.dismiss.DisableAlarmHost
+import com.sweak.qralarm.eink.ringing.BlockBackWhileRinging
 import com.sweak.qralarm.features.emergency.task.EmergencyScreen
 import kotlin.time.Duration.Companion.seconds
 
@@ -33,6 +34,7 @@ fun AlarmNavContent(
 
     val alarmEntryProvider = entryProvider {
         entry<AlarmRoute> { route ->
+            BlockBackWhileRinging(alarmId = route.idOfAlarm) // E-ink fork: Back can't hide a ringing alarm.
             AlarmScreen(
                 idOfAlarm = route.idOfAlarm,
                 isTransient = isTransient,
