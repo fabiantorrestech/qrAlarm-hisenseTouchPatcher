@@ -76,6 +76,7 @@ class EInkAccessibilityService : AccessibilityService() {
         var closesByTap = false
         /** The menu's node from its window event, to see whether it's gone; null if unavailable. */
         var menuNode: AccessibilityNodeInfo? = null
+        var isTapPending = false
         var tapsSent = 0
         var backsSent = 0
         var backRetriesLeft = 0
@@ -134,6 +135,7 @@ class EInkAccessibilityService : AccessibilityService() {
         current.bringBackAttemptsLeft = MAX_BRING_BACK_ATTEMPTS
         handler.removeCallbacks(guardStep)
         handler.removeCallbacks(powerMenuTap)
+        current.isTapPending = false
 
         current.closesByTap = isFocuslessPowerMenu(event, eventPackage)
         if (current.closesByTap) {
@@ -146,6 +148,7 @@ class EInkAccessibilityService : AccessibilityService() {
                 return
             }
             // A moment for the menu to lay out and attach its touch listener:
+            current.isTapPending = true
             handler.postDelayed(powerMenuTap, POWER_MENU_TAP_DELAY_MILLIS)
         } else {
             // Back only; see the class comment for why there's no CLOSE_SYSTEM_DIALOGS broadcast.
@@ -159,10 +162,22 @@ class EInkAccessibilityService : AccessibilityService() {
     private fun onOtherAppInFront(alarmId: Long) {
         val current = sequence
         if (current != null && current.alarmId == alarmId) {
-            // A sequence is already running: give it its attempts back; its timer keeps going.
             current.bringBackAttemptsLeft = MAX_BRING_BACK_ATTEMPTS
+            if (current.isTapPending) {
+                // Another window came after the power menu: no tap may follow it.
+                handler.removeCallbacks(powerMenuTap)
+                current.isTapPending = false
+                current.isPowerMenuOpen = false
+                AlarmEventLog.log(this, "POWER_MENU_TAP_SKIPPED") {
+                    "alarmId=$alarmId reason=other_window"
+                }
+                handler.removeCallbacks(guardStep)
+                handler.postDelayed(guardStep, LEFT_APP_CHECK_DELAY_MILLIS)
+            }
+            // Otherwise the sequence's timer keeps going.
             return
         }
+        handler.removeCallbacks(powerMenuTap)
         sequence = GuardSequence(alarmId)
         handler.removeCallbacks(guardStep)
         // A moment for the alarm screen's own pause to be seen before checking what's in front:
@@ -176,6 +191,7 @@ class EInkAccessibilityService : AccessibilityService() {
      */
     private fun tryTapPowerMenu() {
         val current = sequence ?: return
+        current.isTapPending = false
         if (!isStillRinging(current)) return
 
         val evidenceAge = SystemClock.elapsedRealtime() - powerMenuSeenAt
@@ -308,9 +324,15 @@ class EInkAccessibilityService : AccessibilityService() {
 
     /**
      * Picks a point that is empty on the menu and not on (or near) anything clickable of our own
-     * screen. Candidates start at 50% width, 80% height (on the Touch: the empty band between the
-     * Reboot button and the "Tips" line) and spread up and down from there, each row trying the
-     * middle, then the left and right. Null when no candidate is safe.
+     * screen; null (no tap) when no candidate is safe. Never falls back to anything riskier.
+     *
+     * - Menu's buttons and texts known: candidates spread from 50% width, 80% height (the empty
+     *   band between Reboot and the "Tips" line), each row trying the middle, left and right;
+     *   any candidate on or near a menu part is out.
+     * - Menu unknown (the Touch gives no node for it): only the side margins. The Hisense menu
+     *   (720x1440) is a centred column: Power off x 280-440 y 400-615 with its label, Reboot
+     *   x 280-440 y 705-920, "Tips" full width y 1350-1400. Side margins at y 60-85% are empty;
+     *   the centre column (x 25-75%) and y above 90% are never tapped blind.
      */
     private fun chooseTapPoint(menuNode: AccessibilityNodeInfo?): Pair<Int, Int>? {
         val (width, height) = screenSize() ?: return null
@@ -323,8 +345,11 @@ class EInkAccessibilityService : AccessibilityService() {
         }.orEmpty().map { inflated(it, MENU_PART_MARGIN_PX) }
         val ourClickables = ourClickableRects().map { inflated(it, OWN_CLICKABLE_MARGIN_PX) }
 
-        for (yFraction in TAP_Y_FRACTIONS) {
-            for (xFraction in TAP_X_FRACTIONS) {
+        val isMenuKnown = menuParts.isNotEmpty()
+        val yFractions = if (isMenuKnown) KNOWN_MENU_Y_FRACTIONS else BLIND_Y_FRACTIONS
+        val xFractions = if (isMenuKnown) KNOWN_MENU_X_FRACTIONS else BLIND_X_FRACTIONS
+        for (yFraction in yFractions) {
+            for (xFraction in xFractions) {
                 val x = (width * xFraction).toInt()
                 val y = (height * yFraction).toInt()
                 val isOnMenuPart = menuParts.any { it.contains(x, y) }
@@ -428,6 +453,8 @@ class EInkAccessibilityService : AccessibilityService() {
         // Some menus only expose their buttons in the window's view tree:
         return try {
             val root = rootInActiveWindow ?: return false
+            // Our own screen in front isn't a power menu, whatever words it shows:
+            if (root.packageName?.toString() == packageName) return false
             POWER_MENU_WORDS.any { word -> root.findAccessibilityNodeInfosByText(word).isNotEmpty() }
         } catch (_: Exception) {
             false
@@ -492,11 +519,16 @@ class EInkAccessibilityService : AccessibilityService() {
         private const val TAP_DURATION_MILLIS = 50L
         private const val MENU_PART_MARGIN_PX = 16
         private const val OWN_CLICKABLE_MARGIN_PX = 32
-        private val TAP_Y_FRACTIONS =
+        /** Tap candidates when the menu's own nodes are known (they're avoided). */
+        private val KNOWN_MENU_Y_FRACTIONS =
             listOf(0.80, 0.77, 0.83, 0.74, 0.86, 0.71, 0.89, 0.68, 0.92, 0.65, 0.62)
-        private val TAP_X_FRACTIONS = listOf(0.50, 0.20, 0.80)
+        private val KNOWN_MENU_X_FRACTIONS = listOf(0.50, 0.20, 0.80)
+        /** Tap candidates without menu nodes: side margins only, see [chooseTapPoint]. */
+        private val BLIND_Y_FRACTIONS = listOf(0.80, 0.75, 0.85, 0.70, 0.60)
+        private val BLIND_X_FRACTIONS = listOf(0.10, 0.90, 0.15, 0.85)
         private const val MAX_ANCESTOR_STEPS = 20
-        private const val MAX_NODES = 400
+        /** Each node is a cross-process call on the main thread: keep walks short. */
+        private const val MAX_NODES = 150
 
         private const val LEFT_APP_CHECK_DELAY_MILLIS = 200L
         /** Bring-back attempts per sequence, BRING_BACK_RECHECK_MILLIS apart (about 2 s). */
