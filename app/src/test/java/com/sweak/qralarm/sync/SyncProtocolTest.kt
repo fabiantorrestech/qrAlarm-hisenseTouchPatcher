@@ -33,6 +33,9 @@ class SyncProtocolTest {
     fun `signed events open and tampered ones do not`() {
         val envelope = SyncProtocol.seal(pairing, dismissed())
         assertThat(SyncProtocol.open(pairing, envelope, now)).isEqualTo(dismissed())
+        // The server requires the version field on the wire:
+        val wire = SyncProtocol.json.encodeToString(SignedEnvelope.serializer(), envelope)
+        assertThat(wire.contains("\"v\":1")).isTrue()
 
         val tampered = envelope.copy(body = envelope.body.replace("alarm-a", "alarm-b"))
         assertThat(SyncProtocol.open(pairing, tampered, now)).isNull()

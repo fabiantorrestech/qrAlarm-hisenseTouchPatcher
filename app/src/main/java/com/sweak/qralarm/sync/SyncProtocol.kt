@@ -1,5 +1,7 @@
 package com.sweak.qralarm.sync
 
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -154,9 +156,11 @@ data class SyncEvent(
 }
 
 /** What goes over the wire. [body] is the event JSON exactly as signed. */
+@OptIn(ExperimentalSerializationApi::class)
 @Serializable
 data class SignedEnvelope(
-    val v: Int = 1,
+    // Always written: the server checks it, and defaults are otherwise left out.
+    @EncodeDefault val v: Int = 1,
     val group: String,
     val body: String,
     val sig: String
