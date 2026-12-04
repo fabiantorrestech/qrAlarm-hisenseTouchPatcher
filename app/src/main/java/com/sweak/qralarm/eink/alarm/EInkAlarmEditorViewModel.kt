@@ -46,6 +46,11 @@ class EInkAlarmEditorViewModel @Inject constructor(
         .map { it != null }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
+    /** Short id of the active code sheet ("92D8"), null when there is none. */
+    val codeSheetId: StateFlow<String?> = settings.codeSheet
+        .map { it?.shortId }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
     private val _deviceState = MutableStateFlow(DeviceState())
     val deviceState = _deviceState.asStateFlow()
 

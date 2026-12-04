@@ -17,6 +17,8 @@ import com.sweak.qralarm.core.navigation.routes.BackupRoute
 import com.sweak.qralarm.core.navigation.routes.CodesManagementRoute
 import com.sweak.qralarm.core.navigation.routes.CustomCodeScannerRoute
 import com.sweak.qralarm.core.navigation.routes.DisableAlarmScannerRoute
+import com.sweak.qralarm.core.navigation.routes.EInkBeaconRoute
+import com.sweak.qralarm.core.navigation.routes.EInkCodeSheetRoute
 import com.sweak.qralarm.core.navigation.routes.EInkSetupRoute
 import com.sweak.qralarm.core.navigation.routes.EmergencyRoute
 import com.sweak.qralarm.core.navigation.routes.EmergencySettingsRoute
@@ -29,6 +31,8 @@ import com.sweak.qralarm.core.navigation.routes.QRAlarmProRoute
 import com.sweak.qralarm.core.navigation.routes.SpecialAlarmSettingsRoute
 import com.sweak.qralarm.core.navigation.routes.ThemeRoute
 import com.sweak.qralarm.core.navigation.toEntries
+import com.sweak.qralarm.eink.setup.EInkBeaconScreen
+import com.sweak.qralarm.eink.setup.EInkCodeSheetScreen
 import com.sweak.qralarm.eink.setup.EInkSetupScreen
 import com.sweak.qralarm.features.add_edit_alarm.AddEditAlarmFlowViewModel
 import com.sweak.qralarm.features.add_edit_alarm.destinations.add_edit.AddEditAlarmScreen
@@ -80,8 +84,20 @@ fun MainNavContent(
                 onAlarmsChainSettingsClicked = {
                     navigator.navigate(AlarmsChainSettingsRoute(route.idOfAlarmToEdit))
                 },
-                onAlarmDeleted = { navigator.goBack() }
+                onAlarmDeleted = { navigator.goBack() },
+                // E-ink fork: set up the sheet / beacon without leaving the editor (draft kept).
+                onEInkCodeSheetClicked = { navigator.navigate(EInkCodeSheetRoute) },
+                onEInkBeaconClicked = { navigator.navigate(EInkBeaconRoute) }
             )
+        }
+
+        // E-ink fork: own ViewModel store (no shared parent), so leaving stops any beacon scan.
+        entry<EInkCodeSheetRoute> {
+            EInkCodeSheetScreen(onBackClicked = { navigator.goBack() })
+        }
+
+        entry<EInkBeaconRoute> {
+            EInkBeaconScreen(onBackClicked = { navigator.goBack() })
         }
 
         entry<AdvancedAlarmSettingsRoute>(

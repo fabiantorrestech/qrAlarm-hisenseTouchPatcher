@@ -560,6 +560,8 @@ class AddEditAlarmViewModel @AssistedInject constructor(
             is AddEditAlarmScreenUserEvent.AdvancedSettingsClicked,
             is AddEditAlarmScreenUserEvent.SpecialSettingsClicked,
             is AddEditAlarmScreenUserEvent.AlarmsChainSettingsClicked,
+            is AddEditAlarmScreenUserEvent.EInkCodeSheetClicked, // E-ink fork: navigation only
+            is AddEditAlarmScreenUserEvent.EInkBeaconClicked,
             is AddEditAlarmScreenUserEvent.DownloadCode -> Unit
         }
     }

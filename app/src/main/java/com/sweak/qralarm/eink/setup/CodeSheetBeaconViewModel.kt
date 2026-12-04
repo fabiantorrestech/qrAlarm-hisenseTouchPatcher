@@ -1,0 +1,362 @@
+package com.sweak.qralarm.eink.setup
+
+import android.content.Context
+import android.net.Uri
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.sweak.qralarm.core.domain.alarm.AlarmsRepository
+import com.sweak.qralarm.eink.beacon.BeaconConfig
+import com.sweak.qralarm.eink.beacon.BeaconProximity
+import com.sweak.qralarm.eink.beacon.BeaconScanner
+import com.sweak.qralarm.eink.beacon.RssiWindow
+import com.sweak.qralarm.eink.codesheet.CodeSheet
+import com.sweak.qralarm.eink.codesheet.CodeSheetGenerator
+import com.sweak.qralarm.eink.codesheet.CodeSheetRenderer
+import com.sweak.qralarm.eink.settings.EInkSettingsRepository
+import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import javax.inject.Inject
+
+data class NearbyBeacon(
+    val key: String,
+    val address: String,
+    val name: String?,
+    val medianRssi: Int
+)
+
+data class CodeSheetBeaconState(
+    // Code sheet
+    val sheetId: String? = null,
+    val sheetCreatedText: String? = null,
+    val isAlarmActive: Boolean = false,
+    val sheetMessage: String? = null,
+    val isGenerateConfirmVisible: Boolean = false,
+    // Beacon
+    val beaconConfig: BeaconConfig? = null,
+    val isBleSupported: Boolean = true,
+    val hasBlePermissions: Boolean = false,
+    val isBluetoothOn: Boolean = false,
+    val isLocationOnIfRequired: Boolean = true,
+    val isScanning: Boolean = false,
+    val nearbyBeacons: List<NearbyBeacon> = emptyList(),
+    val calibratingKey: String? = null,
+    val calibrationSecondsLeft: Int = 0,
+    val isTesting: Boolean = false,
+    val testMedianRssi: Int? = null,
+    val testIsTouching: Boolean = false,
+    val beaconMessage: String? = null
+)
+
+/**
+ * Drives [CodeSheetCard] and [BeaconCard], both on the setup screen and on their own pages opened
+ * from the alarm editor. Kept apart from [EInkSetupViewModel] so those pages don't pay for its
+ * Shizuku and Hisense checks (a `dumpsys` through Shizuku on every open on the Touch).
+ */
+@HiltViewModel
+class CodeSheetBeaconViewModel @Inject constructor(
+    @param:ApplicationContext private val context: Context,
+    private val settings: EInkSettingsRepository,
+    alarmsRepository: AlarmsRepository,
+    private val beaconScanner: BeaconScanner
+) : ViewModel() {
+
+    private val _state = MutableStateFlow(CodeSheetBeaconState())
+    val state = _state.asStateFlow()
+
+    private var scanJob: Job? = null
+
+    private val dateFormat = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+
+    init {
+        viewModelScope.launch {
+            settings.codeSheet.collect { sheet ->
+                _state.update {
+                    it.copy(
+                        sheetId = sheet?.shortId,
+                        sheetCreatedText = sheet?.let { s -> dateFormat.format(Date(s.createdAtMillis)) }
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
+            alarmsRepository.getAllAlarms().collect { alarms ->
+                _state.update {
+                    it.copy(isAlarmActive = alarms.any { a -> a.isAlarmRunning || a.snoozeConfig.isAlarmSnoozed })
+                }
+            }
+        }
+        viewModelScope.launch {
+            settings.beaconConfig.collect { config -> _state.update { it.copy(beaconConfig = config) } }
+        }
+        refreshStatus()
+    }
+
+    /** Called on resume: Bluetooth permission, Bluetooth and Location may have changed outside the app. */
+    fun refreshStatus() {
+        _state.update {
+            it.copy(
+                isBleSupported = beaconScanner.isSupported(),
+                hasBlePermissions = beaconScanner.hasPermissions(),
+                isBluetoothOn = beaconScanner.isBluetoothOn(),
+                isLocationOnIfRequired = beaconScanner.isLocationOnIfRequired()
+            )
+        }
+    }
+
+    // ---- Code sheet ----
+
+    fun onGenerateClicked() {
+        if (_state.value.isAlarmActive) {
+            _state.update { it.copy(sheetMessage = ALARM_ACTIVE_MESSAGE) }
+            return
+        }
+        _state.update { it.copy(isGenerateConfirmVisible = true) }
+    }
+
+    fun onGenerateDismissed() {
+        _state.update { it.copy(isGenerateConfirmVisible = false) }
+    }
+
+    /** Creates and stores a new sheet. The screen then asks where to save the printable PDF. */
+    fun onGenerateConfirmed(onGenerated: (sheetId: String) -> Unit) {
+        _state.update { it.copy(isGenerateConfirmVisible = false) }
+        viewModelScope.launch {
+            val sheet = withContext(Dispatchers.Default) {
+                CodeSheetGenerator().generate(createdAtMillis = System.currentTimeMillis())
+            }
+            settings.setCodeSheet(sheet)
+            _state.update {
+                it.copy(sheetMessage = "New sheet #${sheet.shortId} created. Save the PDF and print it.")
+            }
+            onGenerated(sheet.shortId)
+        }
+    }
+
+    fun canExport(): Boolean {
+        if (_state.value.isAlarmActive) {
+            _state.update { it.copy(sheetMessage = ALARM_ACTIVE_MESSAGE) }
+            return false
+        }
+        if (_state.value.sheetId == null) {
+            _state.update { it.copy(sheetMessage = "Generate a sheet first.") }
+            return false
+        }
+        return true
+    }
+
+    fun suggestedFileName(extension: String, sheetId: String? = _state.value.sheetId): String =
+        "qralarm-code-sheet-${sheetId ?: "new"}.$extension"
+
+    fun exportPdf(uri: Uri) = export(uri) { sheet, date, out -> CodeSheetRenderer.writePdf(sheet, date, out) }
+
+    fun exportPng(uri: Uri) = export(uri) { sheet, date, out -> CodeSheetRenderer.writePng(sheet, date, out) }
+
+    private fun export(
+        uri: Uri,
+        write: (CodeSheet, String, java.io.OutputStream) -> Unit
+    ) {
+        viewModelScope.launch {
+            val sheet = settings.codeSheet.first() ?: return@launch
+            if (_state.value.isAlarmActive) return@launch
+            val message = withContext(Dispatchers.IO) {
+                try {
+                    context.contentResolver.openOutputStream(uri)?.use { out ->
+                        write(sheet, dateFormat.format(Date(sheet.createdAtMillis)), out)
+                    } ?: return@withContext "Couldn't open the file."
+                    "Saved. Print at 100% (actual size), cut it out, then delete the file " +
+                            "from this device."
+                } catch (exception: Exception) {
+                    "Couldn't save: ${exception.message}"
+                }
+            }
+            _state.update { it.copy(sheetMessage = message) }
+        }
+    }
+
+    // ---- Beacon ----
+
+    fun blePermissions(): Array<String> = beaconScanner.requiredPermissions
+
+    fun onStartPairing() {
+        if (_state.value.isAlarmActive) {
+            _state.update { it.copy(beaconMessage = ALARM_ACTIVE_MESSAGE) }
+            return
+        }
+        refreshStatus()
+        if (!beaconScanner.isReady()) {
+            _state.update { it.copy(beaconMessage = "Allow Bluetooth access and turn Bluetooth" + locationSuffix() + " on first.") }
+            return
+        }
+        stopScanJobs()
+        val windows = mutableMapOf<String, Pair<NearbyBeacon, RssiWindow>>()
+        _state.update { it.copy(isScanning = true, nearbyBeacons = emptyList(), beaconMessage = null) }
+
+        scanJob = viewModelScope.launch {
+            var lastPublish = 0L
+            beaconScanner.scan()
+                .catch { e -> _state.update { it.copy(beaconMessage = "Scan failed: ${e.message}") } }
+                .collect { sample ->
+                    val (_, window) = windows.getOrPut(sample.key) {
+                        NearbyBeacon(sample.key, sample.address, sample.name, sample.rssi) to RssiWindow(3_000)
+                    }
+                    window.add(sample.elapsedMillis, sample.rssi)
+                    windows[sample.key] = NearbyBeacon(
+                        key = sample.key,
+                        address = sample.address,
+                        name = sample.name ?: windows[sample.key]?.first?.name,
+                        medianRssi = window.median() ?: sample.rssi
+                    ) to window
+
+                    if (sample.elapsedMillis - lastPublish > 700) {
+                        lastPublish = sample.elapsedMillis
+                        windows.values.forEach { it.second.prune(sample.elapsedMillis) }
+                        val list = windows.values
+                            .filter { it.second.size > 0 }
+                            .map { it.first }
+                            .sortedByDescending { it.medianRssi }
+                            .take(8)
+                        _state.update { it.copy(nearbyBeacons = list) }
+                    }
+                }
+            _state.update { it.copy(isScanning = false) }
+        }
+    }
+
+    fun onStopPairing() {
+        stopScanJobs()
+    }
+
+    /** User is holding the device on this tag: measure it for 5 s and save the threshold. */
+    fun onBeaconChosen(beacon: NearbyBeacon) {
+        stopScanJobs()
+        _state.update {
+            it.copy(
+                calibratingKey = beacon.key,
+                calibrationSecondsLeft = (BeaconProximity.CALIBRATION_MILLIS / 1000).toInt(),
+                beaconMessage = "Keep holding the device against the tag…"
+            )
+        }
+
+        scanJob = viewModelScope.launch {
+            val samples = mutableListOf<Int>()
+            val countdown = launch {
+                var left = (BeaconProximity.CALIBRATION_MILLIS / 1000).toInt()
+                while (left > 0) {
+                    delay(1_000)
+                    left--
+                    _state.update { it.copy(calibrationSecondsLeft = left) }
+                }
+            }
+            withTimeoutOrNull(BeaconProximity.CALIBRATION_MILLIS) {
+                beaconScanner.scan()
+                    .catch { }
+                    .collect { sample -> if (sample.key == beacon.key) samples += sample.rssi }
+            }
+            countdown.cancel()
+
+            val median = RssiWindow.median(samples)
+            if (median == null || samples.size < BeaconProximity.MIN_CALIBRATION_SAMPLES) {
+                _state.update {
+                    it.copy(
+                        calibratingKey = null,
+                        beaconMessage = "Only ${samples.size} readings from that tag. Hold it " +
+                                "closer, check its battery and try again."
+                    )
+                }
+                return@launch
+            }
+
+            val config = BeaconConfig(
+                key = beacon.key,
+                label = beacon.name ?: beacon.key.substringAfter(':').take(18),
+                address = beacon.address,
+                calibratedMedianRssi = median,
+                thresholdRssi = BeaconProximity.thresholdFor(median)
+            )
+            settings.setBeaconConfig(config)
+            _state.update {
+                it.copy(
+                    calibratingKey = null,
+                    nearbyBeacons = emptyList(),
+                    beaconMessage = "Paired. Touching reads about $median dBm; the alarm stops " +
+                            "at ${config.thresholdRssi} dBm or stronger. Use Test to check it " +
+                            "doesn't trigger from your bed."
+                )
+            }
+        }
+    }
+
+    fun onTestBeacon() {
+        val config = _state.value.beaconConfig ?: return
+        if (!beaconScanner.isReady()) {
+            _state.update { it.copy(beaconMessage = "Bluetooth isn't ready.") }
+            return
+        }
+        stopScanJobs()
+        _state.update { it.copy(isTesting = true, testMedianRssi = null, testIsTouching = false) }
+        scanJob = viewModelScope.launch {
+            val window = RssiWindow(BeaconProximity.WINDOW_MILLIS)
+            val onlyAddress = if (config.key.startsWith("mac:")) config.address else null
+            beaconScanner.scan(onlyAddress)
+                .catch { e -> _state.update { it.copy(beaconMessage = "Scan failed: ${e.message}") } }
+                .collect { sample ->
+                    if (sample.key == config.key) {
+                        window.add(sample.elapsedMillis, sample.rssi)
+                        _state.update {
+                            it.copy(
+                                testMedianRssi = window.median(),
+                                testIsTouching = BeaconProximity.isTouching(window, config.thresholdRssi)
+                            )
+                        }
+                    }
+                }
+        }
+    }
+
+    fun onForgetBeacon() {
+        if (_state.value.isAlarmActive) {
+            _state.update { it.copy(beaconMessage = ALARM_ACTIVE_MESSAGE) }
+            return
+        }
+        stopScanJobs()
+        viewModelScope.launch {
+            settings.setBeaconConfig(null)
+            _state.update { it.copy(beaconMessage = "Beacon forgotten.") }
+        }
+    }
+
+    private fun stopScanJobs() {
+        scanJob?.cancel()
+        scanJob = null
+        _state.update {
+            it.copy(isScanning = false, isTesting = false, calibratingKey = null, testMedianRssi = null)
+        }
+    }
+
+    private fun locationSuffix(): String =
+        if (beaconScanner.isLocationOnIfRequired()) "" else " and Location"
+
+    override fun onCleared() {
+        scanJob?.cancel()
+        super.onCleared()
+    }
+
+    companion object {
+        private const val ALARM_ACTIVE_MESSAGE =
+            "An alarm is ringing or snoozed. Stop it first - no peeking at codes!"
+    }
+}

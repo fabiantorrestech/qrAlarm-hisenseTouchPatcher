@@ -3,11 +3,10 @@ package com.sweak.qralarm.eink.setup
 import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
 import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
 import android.provider.Settings
 import android.widget.Toast
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -19,7 +18,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -31,9 +29,9 @@ import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -59,33 +57,16 @@ fun EInkSetupScreen(
 ) {
     val viewModel = hiltViewModel<EInkSetupViewModel>()
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val codeSheetBeaconViewModel = hiltViewModel<CodeSheetBeaconViewModel>()
     val context = LocalContext.current
 
     OnResume { viewModel.refreshStatus() }
 
-    val savePdfLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("application/pdf")
-    ) { uri -> if (uri != null) viewModel.exportPdf(uri) }
+    // "Grant everything with Shizuku" may have just granted the Bluetooth permission:
+    LaunchedEffect(state.shizukuResults) { codeSheetBeaconViewModel.refreshStatus() }
 
-    val savePngLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("image/png")
-    ) { uri -> if (uri != null) viewModel.exportPng(uri) }
-
-    val blePermissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions()
-    ) { viewModel.refreshStatus() }
-
-    fun openSettings(action: String, withPackage: Boolean) {
-        try {
-            context.startActivity(
-                Intent(action).apply {
-                    if (withPackage) data = "package:${context.packageName}".toUri()
-                }
-            )
-        } catch (_: ActivityNotFoundException) {
-            Toast.makeText(context, "Couldn't open that settings page", Toast.LENGTH_SHORT).show()
-        }
-    }
+    fun openSettings(action: String, withPackage: Boolean) =
+        openSettingsPage(context, action, withPackage)
 
     Scaffold(
         topBar = {
@@ -131,151 +112,10 @@ fun EInkSetupScreen(
             SyncSetupSection()
 
             // ---------------- Code sheet ----------------
-            SetupCard(title = "1. Printed code sheet") {
-                Text(
-                    "Alarms that need a code ask for the 8-digit code in one random cell " +
-                            "(like \"C14\") of a printed 4 x 4 in sheet with 80 codes."
-                )
-                Text(
-                    text = when {
-                        state.sheetId != null ->
-                            "Active sheet: #${state.sheetId} (created ${state.sheetCreatedText})"
-                        hasCamera ->
-                            "No sheet yet. Alarms set to the code sheet ask for the QR code " +
-                                    "until you make one or the paired device sends its sheet."
-                        else ->
-                            "No sheet yet. Alarms can be stopped without a code until you make one."
-                    },
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    "⚠ Don't screenshot or photograph the codes - you'd only be cheating " +
-                            "yourself. Print the PDF, cut it out, keep it in another room, and " +
-                            "delete the file from this device afterwards.",
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    "Paired devices share one sheet: it's sent encrypted through the home " +
-                            "server, and a new sheet made on either device replaces it on both."
-                )
-                Button(onClick = viewModel::onGenerateClicked, modifier = Modifier.fillMaxWidth()) {
-                    Text(if (state.sheetId == null) "Generate code sheet" else "Generate a new sheet")
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(
-                        onClick = {
-                            if (viewModel.canExport()) {
-                                savePdfLauncher.launch(viewModel.suggestedFileName("pdf"))
-                            }
-                        },
-                        modifier = Modifier.weight(1f)
-                    ) { Text("Save PDF") }
-                    OutlinedButton(
-                        onClick = {
-                            if (viewModel.canExport()) {
-                                savePngLauncher.launch(viewModel.suggestedFileName("png"))
-                            }
-                        },
-                        modifier = Modifier.weight(1f)
-                    ) { Text("Save PNG") }
-                }
-                state.sheetMessage?.let { Text(it, fontWeight = FontWeight.Bold) }
-            }
+            CodeSheetCard(viewModel = codeSheetBeaconViewModel)
 
             // ---------------- Beacon ----------------
-            SetupCard(title = "2. BLE beacon (hands-free)") {
-                Text(
-                    "Hold this device against a Bluetooth tag kept in another room to stop " +
-                            "the alarm. Distance can't be measured reliably, so it only " +
-                            "counts when the device is practically touching the tag."
-                )
-                Text(
-                    "Pair it here, then tick \"Hold on beacon\" on each alarm that should accept it.",
-                    fontWeight = FontWeight.Bold
-                )
-
-                if (!state.isBleSupported) {
-                    Text("This device doesn't support Bluetooth LE.", fontWeight = FontWeight.Bold)
-                } else {
-                    StatusLine("Bluetooth permission", state.hasBlePermissions)
-                    StatusLine("Bluetooth on", state.isBluetoothOn)
-                    if (!state.isLocationOnIfRequired) StatusLine("Location on (needed for scanning)", false)
-
-                    if (!state.hasBlePermissions) {
-                        OutlinedButton(onClick = {
-                            blePermissionLauncher.launch(viewModel.blePermissions())
-                        }) { Text("Allow Bluetooth access") }
-                    }
-                    if (!state.isBluetoothOn) {
-                        OutlinedButton(onClick = {
-                            openSettings(Settings.ACTION_BLUETOOTH_SETTINGS, withPackage = false)
-                        }) { Text("Open Bluetooth settings") }
-                    }
-                    if (!state.isLocationOnIfRequired) {
-                        OutlinedButton(onClick = {
-                            openSettings(Settings.ACTION_LOCATION_SOURCE_SETTINGS, withPackage = false)
-                        }) { Text("Open Location settings") }
-                    }
-
-                    state.beaconConfig?.let { config ->
-                        Text(
-                            "Paired: ${config.label}\nTouching ≈ ${config.calibratedMedianRssi} dBm · " +
-                                    "stops at ≥ ${config.thresholdRssi} dBm",
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-
-                    when {
-                        state.calibratingKey != null -> Text(
-                            "Calibrating… keep holding it on the tag (${state.calibrationSecondsLeft} s)",
-                            fontWeight = FontWeight.Bold
-                        )
-
-                        state.isScanning -> {
-                            Text(
-                                "Hold this device against your tag, then tap it in the list " +
-                                        "(strongest signal is on top):"
-                            )
-                            if (state.nearbyBeacons.isEmpty()) Text("Searching…")
-                            state.nearbyBeacons.forEach { beacon ->
-                                Text(
-                                    text = "${beacon.name ?: "(no name)"}  ${beacon.medianRssi} dBm\n" +
-                                            beacon.key.take(48),
-                                    fontFamily = FontFamily.Monospace,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable { viewModel.onBeaconChosen(beacon) }
-                                        .padding(vertical = 8.dp)
-                                )
-                                HorizontalDivider()
-                            }
-                            OutlinedButton(onClick = viewModel::onStopPairing) { Text("Cancel") }
-                        }
-
-                        state.isTesting -> {
-                            Text(
-                                text = "Now: ${state.testMedianRssi?.let { "$it dBm" } ?: "no signal"}" +
-                                        if (state.testIsTouching) "  → WOULD STOP" else "  → would keep ringing",
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text("Walk to your bed: it must say \"would keep ringing\" there.")
-                            OutlinedButton(onClick = viewModel::onStopPairing) { Text("Stop test") }
-                        }
-
-                        else -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(onClick = viewModel::onStartPairing) {
-                                Text(if (state.beaconConfig == null) "Pair beacon" else "Re-pair")
-                            }
-                            if (state.beaconConfig != null) {
-                                OutlinedButton(onClick = viewModel::onTestBeacon) { Text("Test") }
-                                OutlinedButton(onClick = viewModel::onForgetBeacon) { Text("Forget") }
-                            }
-                        }
-                    }
-                }
-                state.beaconMessage?.let { Text(it, fontWeight = FontWeight.Bold) }
-            }
+            BeaconCard(viewModel = codeSheetBeaconViewModel)
 
             // ---------------- Headphones ----------------
             SetupCard(title = "3. Headphones (weak, hands-free)") {
@@ -448,32 +288,18 @@ fun EInkSetupScreen(
         }
     }
 
-    if (state.isGenerateConfirmVisible) {
-        AlertDialog(
-            onDismissRequest = viewModel::onGenerateDismissed,
-            title = { Text(if (state.sheetId == null) "Generate code sheet?" else "Replace sheet #${state.sheetId}?") },
-            text = {
-                Text(
-                    (if (state.sheetId != null) {
-                        "Your current printout will stop working, on the paired device too. "
-                    } else {
-                        ""
-                    }) +
-                            "Next you'll choose where to save the printable PDF. Print it at " +
-                            "100% scale and don't keep photos or screenshots of it."
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    viewModel.onGenerateConfirmed { sheetId ->
-                        savePdfLauncher.launch(viewModel.suggestedFileName("pdf", sheetId))
-                    }
-                }) { Text("Generate") }
-            },
-            dismissButton = {
-                TextButton(onClick = viewModel::onGenerateDismissed) { Text("Cancel") }
+}
+
+/** Opens a system settings page, optionally for this app; a toast if the device has none. */
+internal fun openSettingsPage(context: Context, action: String, withPackage: Boolean) {
+    try {
+        context.startActivity(
+            Intent(action).apply {
+                if (withPackage) data = "package:${context.packageName}".toUri()
             }
         )
+    } catch (_: ActivityNotFoundException) {
+        Toast.makeText(context, "Couldn't open that settings page", Toast.LENGTH_SHORT).show()
     }
 }
 
@@ -485,7 +311,7 @@ private fun shizukuStatusText(status: ShizukuGranter.Status): String = when (sta
 }
 
 @Composable
-private fun SetupCard(title: String, content: @Composable ColumnScope.() -> Unit) {
+internal fun SetupCard(title: String, content: @Composable ColumnScope.() -> Unit) {
     OutlinedCard(
         border = BorderStroke(2.dp, MaterialTheme.colorScheme.onSurface),
         modifier = Modifier.fillMaxWidth()
@@ -533,6 +359,6 @@ private const val HISENSE_AUTORUN_PACKAGE = "com.hmct.mobilesafe.tools.autorun"
 private const val HISENSE_AUTORUN_ACTIVITY = "com.hmct.mobilesafe.tools.autorun.AutoRunMainActivity"
 
 @Composable
-private fun StatusLine(label: String, ok: Boolean) {
+internal fun StatusLine(label: String, ok: Boolean) {
     Text((if (ok) "✓ " else "✗ ") + label, fontWeight = if (ok) FontWeight.Normal else FontWeight.Bold)
 }

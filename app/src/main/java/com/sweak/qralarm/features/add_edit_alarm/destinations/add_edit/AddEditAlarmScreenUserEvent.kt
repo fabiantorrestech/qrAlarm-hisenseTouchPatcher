@@ -105,4 +105,7 @@ sealed class AddEditAlarmScreenUserEvent {
     data object PmConfirmChangeToAm : AddEditAlarmScreenUserEvent()
     data object PmConfirmKeep : AddEditAlarmScreenUserEvent()
     data object PmConfirmDismiss : AddEditAlarmScreenUserEvent()
+    /** E-ink fork: open the code sheet / beacon page from "Ways to stop this alarm". */
+    data object EInkCodeSheetClicked : AddEditAlarmScreenUserEvent()
+    data object EInkBeaconClicked : AddEditAlarmScreenUserEvent()
 }

@@ -50,3 +50,10 @@ data object BackupRoute : NavKey
 
 @Serializable
 data object EInkSetupRoute : NavKey
+
+// E-ink fork: code sheet / beacon pages opened from the alarm editor.
+@Serializable
+data object EInkCodeSheetRoute : NavKey
+
+@Serializable
+data object EInkBeaconRoute : NavKey

@@ -121,12 +121,15 @@ fun AddEditAlarmScreen(
     onAdvancedSettingsClicked: () -> Unit,
     onSpecialSettingsClicked: () -> Unit,
     onAlarmsChainSettingsClicked: () -> Unit,
-    onAlarmDeleted: () -> Unit
+    onAlarmDeleted: () -> Unit,
+    onEInkCodeSheetClicked: () -> Unit, // E-ink fork: code sheet / beacon pages
+    onEInkBeaconClicked: () -> Unit
 ) {
     val addEditAlarmScreenState by addEditAlarmViewModel.state.collectAsStateWithLifecycle()
     val eInkAlarmEditorViewModel = hiltViewModel<EInkAlarmEditorViewModel>()
     val isBeaconPaired by eInkAlarmEditorViewModel.isBeaconPaired.collectAsStateWithLifecycle()
     val hasCodeSheet by eInkAlarmEditorViewModel.hasCodeSheet.collectAsStateWithLifecycle()
+    val codeSheetId by eInkAlarmEditorViewModel.codeSheetId.collectAsStateWithLifecycle()
 
     val audioPickerLauncher = rememberLauncherForActivityResult(
         contract = object : ActivityResultContracts.GetContent() {
@@ -275,6 +278,7 @@ fun AddEditAlarmScreen(
         state = addEditAlarmScreenState,
         isBeaconPaired = isBeaconPaired,
         hasCodeSheet = hasCodeSheet,
+        codeSheetId = codeSheetId,
         onEvent = { event ->
             when (event) {
                 is AddEditAlarmScreenUserEvent.ConfirmDiscardAlarmChanges -> onCancelClicked()
@@ -359,6 +363,9 @@ fun AddEditAlarmScreen(
                     onAlarmsChainSettingsClicked()
                 }
 
+                is AddEditAlarmScreenUserEvent.EInkCodeSheetClicked -> onEInkCodeSheetClicked()
+                is AddEditAlarmScreenUserEvent.EInkBeaconClicked -> onEInkBeaconClicked()
+
                 else -> addEditAlarmViewModel.onEvent(event)
             }
         }
@@ -371,6 +378,7 @@ private fun AddEditAlarmScreenContent(
     state: AddEditAlarmState,
     isBeaconPaired: Boolean = false,
     hasCodeSheet: Boolean = false,
+    codeSheetId: String? = null,
     onEvent: (AddEditAlarmScreenUserEvent) -> Unit
 ) {
     // E-ink fork: no camera -> code sheet (+ beacon / earbuds); camera -> QR, sheet or either.
@@ -621,8 +629,15 @@ private fun AddEditAlarmScreenContent(
                             EInkDisarmMethodsSection(
                                 options = state.draft.einkOptions,
                                 isBeaconPaired = isBeaconPaired,
+                                codeSheetId = codeSheetId,
                                 onOptionsChanged = { transform ->
                                     onEvent(AddEditAlarmScreenUserEvent.EInkOptionsChanged(transform))
+                                },
+                                onCodeSheetClicked = {
+                                    onEvent(AddEditAlarmScreenUserEvent.EInkCodeSheetClicked)
+                                },
+                                onBeaconClicked = {
+                                    onEvent(AddEditAlarmScreenUserEvent.EInkBeaconClicked)
                                 }
                             )
 

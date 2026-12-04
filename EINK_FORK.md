@@ -14,7 +14,7 @@ The beacon and headphone methods work hands-free: while a code-protected alarm r
 **Camera or not:** on first launch the app asks whether this device has a camera you use to scan QR codes (the e-ink build suggests **No**). Change it later in **Menu → Device setup → This device**.
 
 **Per alarm:**
-- **No camera** (Touch Lite): with **Require code sheet to stop** on, tick which extra methods count for that alarm (beacon, earbuds). The code sheet always works.
+- **No camera** (Touch Lite): with **Require code sheet to stop** on, tick which extra methods count for that alarm (beacon, earbuds). The code sheet always works. **Generate / print sheet** and **Pair beacon** under those methods open that setup without leaving the alarm; unsaved changes are kept.
 - **Camera** (phone): with **Require code to stop** on, pick **QR code**, **Code sheet** or **Either one**. A code-sheet alarm asks for the QR code until this device has a sheet.
 - Emergency is set under **Advanced settings**.
 
