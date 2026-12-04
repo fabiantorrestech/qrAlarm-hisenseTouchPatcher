@@ -31,7 +31,7 @@ class HeadsetPlugDetector @Inject constructor(
             .map { it.id }
             .toSet()
 
-    /** Emits Unit for a qualifying plug-in. Emits nothing if headphones were already connected. */
+    /** Emits Unit for a qualifying plug-in. Earbuds already connected must be unplugged first. */
     fun plugIns(): Flow<Unit> = callbackFlow {
         val arming = HeadsetArming(initiallyConnectedIds = connectedWiredDeviceIds())
 
@@ -39,6 +39,10 @@ class HeadsetPlugDetector @Inject constructor(
             override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) {
                 val wired = addedDevices.filter { it.isSink && it.type in WIRED_TYPES }.map { it.id }
                 if (arming.onDevicesAdded(wired)) trySend(Unit)
+            }
+
+            override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) {
+                arming.onDevicesRemoved(connectedWiredDeviceIds())
             }
         }
 

@@ -30,11 +30,10 @@ import com.sweak.qralarm.core.navigation.Navigator
 import com.sweak.qralarm.core.navigation.rememberNavigationState
 import com.sweak.qralarm.core.navigation.routes.AlarmRoute
 import com.sweak.qralarm.eink.alarm.EInkAlarmOptions
-import com.sweak.qralarm.eink.disarm.HandsFreeDisarm
+import com.sweak.qralarm.eink.disarm.HandsFreeDisarmRunner
 import com.sweak.qralarm.eink.ringing.EInkRingingGuard
 import com.sweak.qralarm.eink.disarm.LocalHandsFreeHint
 import dagger.hilt.android.AndroidEntryPoint
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -59,7 +58,7 @@ class AlarmActivity : FragmentActivity() {
     lateinit var dismissAlarm: DismissAlarm
 
     @Inject
-    lateinit var handsFreeDisarm: HandsFreeDisarm
+    lateinit var handsFreeDisarmRunner: HandsFreeDisarmRunner
 
     @Inject
     lateinit var eInkRingingGuard: EInkRingingGuard
@@ -67,6 +66,7 @@ class AlarmActivity : FragmentActivity() {
     private var alarmId: Long = 0L
     private var isLaunchedFromMainActivity: Boolean = false
     private var isAlarmFinishing: Boolean = false
+    private var isRelaunch: Boolean = false
     private var handsFreeHint by mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -79,6 +79,7 @@ class AlarmActivity : FragmentActivity() {
         alarmId = intent.extras?.getLong(EXTRA_ALARM_ID) ?: 0
         isLaunchedFromMainActivity =
             intent.extras?.getBoolean(EXTRA_LAUNCHED_FROM_MAIN_ACTIVITY) == true
+        isRelaunch = intent.extras?.getBoolean(EXTRA_IS_RELAUNCH) == true
 
         setContent {
             val theme by userDataRepository.theme.collectAsStateWithLifecycle(Theme.Default)
@@ -119,7 +120,8 @@ class AlarmActivity : FragmentActivity() {
             }
         }
 
-        listenForHandsFreeDisarm()
+        observeHandsFreeDisarm()
+        closeWhenStoppedElsewhere()
     }
 
     /** E-ink fork: this alarm's options while it rings, else null. */
@@ -150,6 +152,7 @@ class AlarmActivity : FragmentActivity() {
                             Intent(this, AlarmActivity::class.java).apply {
                                 putExtra(EXTRA_ALARM_ID, alarmId)
                                 putExtra(EXTRA_LAUNCHED_FROM_MAIN_ACTIVITY, isLaunchedFromMainActivity)
+                                putExtra(EXTRA_IS_RELAUNCH, true)
                                 addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
                             }
                         )
@@ -162,47 +165,63 @@ class AlarmActivity : FragmentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        isRelaunch = isRelaunch && intent.extras?.getBoolean(EXTRA_IS_RELAUNCH) == true
 
         isLaunchedFromMainActivity =
             intent.extras?.getBoolean(EXTRA_LAUNCHED_FROM_MAIN_ACTIVITY) == true
     }
 
     /**
-     * E-ink fork: while a code-protected alarm rings, holding the device on the paired beacon or
-     * plugging in wired headphones stops it, without tapping Stop first.
+     * E-ink fork: the beacon / earbuds listener runs in the ringing service (HandsFreeDisarmRunner),
+     * so it works on every alarm screen. This only shows its hint and closes the screen after it
+     * stopped the alarm.
      */
-    private fun listenForHandsFreeDisarm() {
+    private fun observeHandsFreeDisarm() {
         lifecycleScope.launch {
-            // Re-arms on every ring (including after a snooze) and stops listening as soon as the
-            // alarm stops ringing for any other reason:
+            handsFreeDisarmRunner.hint.collect { hint ->
+                handsFreeHint = hint?.takeIf { it.alarmId == alarmId }?.text
+            }
+        }
+        lifecycleScope.launch {
+            handsFreeDisarmRunner.disarmed.collect { disarmedAlarmId ->
+                if (disarmedAlarmId == alarmId && !isAlarmFinishing) finishAlarm()
+            }
+        }
+    }
+
+    /**
+     * E-ink fork: never leave a dead alarm screen behind. If the alarm stops ringing by any other
+     * way than this screen's own buttons (hands-free, the other device, a relaunch that came too
+     * late), the screen closes itself instead of getting stuck.
+     */
+    private fun closeWhenStoppedElsewhere() {
+        lifecycleScope.launch {
+            var hasSeenRinging = false
             alarmsRepository.getAlarmFlow(alarmId = alarmId)
-                // The alarm's own options decide which hands-free methods count:
-                .map { if (it.isAlarmRunning && it.isUsingCode) it.einkOptions else null }
+                .map { it.isAlarmRunning to it.snoozeConfig.isAlarmSnoozed }
                 .distinctUntilChanged()
-                .collectLatest { options ->
-                    if (options == null) {
-                        handsFreeHint = null
+                .collectLatest { (isRunning, isSnoozed) ->
+                    if (isRunning) {
+                        hasSeenRinging = true
+                        isAlarmFinishing = false
                         return@collectLatest
                     }
-
-                    handsFreeHint = HandsFreeDisarm.hintFor(handsFreeDisarm.availableMethods(options))
-
-                    try {
-                        handsFreeDisarm.awaitDisarm(options)
-                    } catch (exception: CancellationException) {
-                        throw exception
-                    } catch (_: Exception) {
-                        return@collectLatest
-                    }
-
-                    val currentAlarm = alarmsRepository.getAlarm(alarmId = alarmId)
-                    if (isAlarmFinishing || currentAlarm?.isAlarmRunning != true) {
-                        return@collectLatest
-                    }
-
-                    dismissAlarm(alarmId = alarmId, reason = DismissAlarm.Reason.CodeScanned)
-                    finishAlarm()
+                    if (!hasSeenRinging && !isRelaunch) return@collectLatest
+                    // Lets this screen's own stop / snooze confirmations run first:
+                    delay(STOPPED_ELSEWHERE_GRACE)
+                    if (isAlarmFinishing || isFinishing) return@collectLatest
+                    // Opened from the app on a snoozed alarm: upstream keeps showing it.
+                    if (isSnoozed && isLaunchedFromMainActivity && !isRelaunch) return@collectLatest
+                    closeScreen()
                 }
+        }
+    }
+
+    private fun closeScreen() {
+        isAlarmFinishing = true
+        finish()
+        if (isLaunchedFromMainActivity) {
+            startActivity(Intent(this, MainActivity::class.java))
         }
     }
 
@@ -211,6 +230,8 @@ class AlarmActivity : FragmentActivity() {
         onRingingStopped: suspend () -> Unit = {}
     ) {
         isAlarmFinishing = true
+        // Clears "do not leave" at once, so it can't bring this screen back while it closes:
+        eInkRingingGuard.stop()
         lifecycleScope.launch {
             stopAlarmRinging(alarmId = alarmId)
             onRingingStopped()
@@ -255,6 +276,8 @@ class AlarmActivity : FragmentActivity() {
 
     // An activity launched from MainActivity stays open to show the snoozed alarm:
     private fun finishSnoozedAlarm() {
+        isAlarmFinishing = true
+        eInkRingingGuard.stop()
         lifecycleScope.launch {
             stopAlarmRinging(alarmId = alarmId)
 
@@ -283,6 +306,10 @@ class AlarmActivity : FragmentActivity() {
     companion object {
         const val EXTRA_ALARM_ID = "alarmId"
         const val EXTRA_LAUNCHED_FROM_MAIN_ACTIVITY = "launchedFromMainActivity"
+        /** Set by the fork's "do not leave" / power-off guard when they bring the screen back. */
+        const val EXTRA_IS_RELAUNCH = "isRelaunch"
+
+        private val STOPPED_ELSEWHERE_GRACE = 4.seconds
 
         private val ALARM_CONFIRMATION_DISPLAY_DURATION = 3.seconds
     }

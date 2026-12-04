@@ -73,4 +73,17 @@ class BeaconAndHeadsetTest {
         assertThat(alreadyPlugged.isArmed).isFalse()
         assertThat(alreadyPlugged.onDevicesAdded(listOf(7))).isFalse()
     }
+
+    @Test
+    fun `earbuds plugged in at ring start count after they are unplugged`() {
+        val arming = HeadsetArming(initiallyConnectedIds = setOf(3))
+        assertThat(arming.onDevicesAdded(listOf(7))).isFalse()
+
+        arming.onDevicesRemoved(remainingWiredIds = setOf(7))
+        assertThat(arming.isArmed).isFalse()
+
+        arming.onDevicesRemoved(remainingWiredIds = emptySet())
+        assertThat(arming.isArmed).isTrue()
+        assertThat(arming.onDevicesAdded(listOf(9))).isTrue()
+    }
 }

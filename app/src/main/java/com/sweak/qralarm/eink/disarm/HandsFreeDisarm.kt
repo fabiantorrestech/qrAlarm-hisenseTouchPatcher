@@ -10,7 +10,8 @@ import com.sweak.qralarm.eink.headset.HeadsetPlugDetector
 import com.sweak.qralarm.eink.settings.EInkSettingsRepository
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
@@ -40,11 +41,8 @@ class HandsFreeDisarm @Inject constructor(
         ) {
             methods += Method.Beacon
         }
-        if (options.isHeadphoneDisarmEnabled &&
-            headsetPlugDetector.connectedWiredDeviceIds().isEmpty()
-        ) {
-            methods += Method.Headphones
-        }
+        // Earbuds already plugged in when it starts ringing count once they're unplugged:
+        if (options.isHeadphoneDisarmEnabled) methods += Method.Headphones
         return methods
     }
 
@@ -77,9 +75,11 @@ class HandsFreeDisarm @Inject constructor(
                 if (BeaconProximity.isTouching(window, config.thresholdRssi)) emit(Unit)
             }
         }
-    }.catch {
-        // Bluetooth turned off or the scan failed: the code sheet still works.
-        awaitCancellation()
+    }.retryWhen { _, attempt ->
+        // Bluetooth off, or Android refused the scan (e.g. "scanning too frequently"): try again
+        // a little later instead of giving up for the rest of the ring. The code sheet always works.
+        delay(if (attempt < 3) 3_000L else 15_000L)
+        true
     }
 
     companion object {

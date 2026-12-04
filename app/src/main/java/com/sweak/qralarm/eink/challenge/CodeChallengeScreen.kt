@@ -37,6 +37,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.sweak.qralarm.core.designsystem.icon.QRAlarmIcons
 import com.sweak.qralarm.core.ui.compose_util.ObserveAsEvents
 import com.sweak.qralarm.eink.codesheet.CodeSheet
+import com.sweak.qralarm.eink.disarm.LocalHandsFreeHint
 
 /**
  * Replaces the QR scanner on this camera-less fork: asks for the code printed in one random cell
@@ -140,6 +141,16 @@ private fun CodeChallengeContent(
                         style = MaterialTheme.typography.bodyLarge,
                         textAlign = TextAlign.Center
                     )
+
+                    // Beacon / earbuds keep listening on this screen too:
+                    LocalHandsFreeHint.current?.let { hint ->
+                        Text(
+                            text = "$hint, or type the code.",
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center
+                        )
+                    }
 
                     Text(
                         text = displayedInput(state.input),
