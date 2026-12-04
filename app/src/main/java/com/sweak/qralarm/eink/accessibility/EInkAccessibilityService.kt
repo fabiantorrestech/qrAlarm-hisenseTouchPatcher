@@ -326,7 +326,7 @@ class EInkAccessibilityService : AccessibilityService() {
      * Picks a point that is empty on the menu and not on (or near) anything clickable of our own
      * screen; null (no tap) when no candidate is safe. Never falls back to anything riskier.
      *
-     * - Menu's buttons and texts known: candidates spread from 50% width, 80% height (the empty
+     * - Menu known (at least one clickable menu part found): candidates spread from 50% width, 80% height (the empty
      *   band between Reboot and the "Tips" line), each row trying the middle, left and right;
      *   any candidate on or near a menu part is out.
      * - Menu unknown (the Touch gives no node for it): only the side margins. The Hisense menu
@@ -337,15 +337,21 @@ class EInkAccessibilityService : AccessibilityService() {
     private fun chooseTapPoint(menuNode: AccessibilityNodeInfo?): Pair<Int, Int>? {
         val (width, height) = screenSize() ?: return null
         val screenArea = width.toLong() * height
+        var hasClickableMenuPart = false
         val menuParts = menuNode?.let { node ->
-            nodeRects(topmostAncestor(node)) { rect, _ ->
+            nodeRects(topmostAncestor(node)) { rect, part ->
                 // Skip the menu's full-screen background: only its buttons and texts count.
-                rect.width().toLong() * rect.height() < screenArea / 2
+                val isPart = rect.width().toLong() * rect.height() < screenArea / 2
+                if (isPart && (part.isClickable || part.isLongClickable)) {
+                    hasClickableMenuPart = true
+                }
+                isPart
             }
         }.orEmpty().map { inflated(it, MENU_PART_MARGIN_PX) }
         val ourClickables = ourClickableRects().map { inflated(it, OWN_CLICKABLE_MARGIN_PX) }
 
-        val isMenuKnown = menuParts.isNotEmpty()
+        // Known only if its buttons were seen; texts alone could leave the buttons unaccounted.
+        val isMenuKnown = hasClickableMenuPart
         val yFractions = if (isMenuKnown) KNOWN_MENU_Y_FRACTIONS else BLIND_Y_FRACTIONS
         val xFractions = if (isMenuKnown) KNOWN_MENU_X_FRACTIONS else BLIND_X_FRACTIONS
         for (yFraction in yFractions) {
@@ -521,7 +527,7 @@ class EInkAccessibilityService : AccessibilityService() {
         private const val OWN_CLICKABLE_MARGIN_PX = 32
         /** Tap candidates when the menu's own nodes are known (they're avoided). */
         private val KNOWN_MENU_Y_FRACTIONS =
-            listOf(0.80, 0.77, 0.83, 0.74, 0.86, 0.71, 0.89, 0.68, 0.92, 0.65, 0.62)
+            listOf(0.80, 0.77, 0.83, 0.74, 0.86, 0.71, 0.89, 0.68, 0.92)
         private val KNOWN_MENU_X_FRACTIONS = listOf(0.50, 0.20, 0.80)
         /** Tap candidates without menu nodes: side margins only, see [chooseTapPoint]. */
         private val BLIND_Y_FRACTIONS = listOf(0.80, 0.75, 0.85, 0.70, 0.60)
