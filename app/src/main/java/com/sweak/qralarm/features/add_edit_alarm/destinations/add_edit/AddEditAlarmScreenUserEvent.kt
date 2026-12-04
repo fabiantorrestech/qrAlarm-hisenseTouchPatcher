@@ -101,4 +101,8 @@ sealed class AddEditAlarmScreenUserEvent {
     data object DownloadCode : AddEditAlarmScreenUserEvent()
     data object AlarmsChainSettingsClicked : AddEditAlarmScreenUserEvent()
     data object RefreshAlarmCountdown : AddEditAlarmScreenUserEvent()
+    /** E-ink fork: answers to the "did you mean AM?" dialog shown before a PM alarm is saved. */
+    data object PmConfirmChangeToAm : AddEditAlarmScreenUserEvent()
+    data object PmConfirmKeep : AddEditAlarmScreenUserEvent()
+    data object PmConfirmDismiss : AddEditAlarmScreenUserEvent()
 }
