@@ -90,6 +90,10 @@ android {
             }
         }
         debug {
+            // The "twin": installs next to the real app and is always in silent test mode
+            // (eink/diag/SilentTestMode.kt), so alarms can be tested without any sound.
+            applicationIdSuffix = ".debug"
+            versionNameSuffix = "-debug"
             // Adds the en-XA (accented) and ar-XB (RTL) pseudolocales to the device language list
             isPseudoLocalesEnabled = true
         }

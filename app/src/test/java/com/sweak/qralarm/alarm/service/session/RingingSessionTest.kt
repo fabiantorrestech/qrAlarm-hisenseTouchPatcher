@@ -3,6 +3,7 @@ package com.sweak.qralarm.alarm.service.session
 import com.sweak.qralarm.core.domain.alarm.Alarm
 import com.sweak.qralarm.core.domain.fixture.alarm
 import com.sweak.qralarm.core.ui.sound.AlarmRingtonePlayer
+import com.sweak.qralarm.eink.diag.SilentTestMode
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
@@ -14,6 +15,10 @@ class RingingSessionTest {
 
     private val alarmMuteController = mockk<AlarmMuteController>(relaxed = true)
     private val alarmVolumeController = mockk<AlarmVolumeController>(relaxed = true)
+    // Debug unit tests would otherwise always be silent (the twin build is):
+    private val silentTestMode = mockk<SilentTestMode>(relaxed = true) {
+        every { beginRing(any()) } returns false
+    }
     private val players = mutableListOf<AlarmRingtonePlayer>()
 
     private val resumeRingingCallbacks = mutableListOf<() -> Unit>()
@@ -32,7 +37,8 @@ class RingingSessionTest {
             mockk<AlarmRingtonePlayer>(relaxed = true).also { players += it }
         },
         alarmMuteController = alarmMuteController,
-        alarmVolumeController = alarmVolumeController
+        alarmVolumeController = alarmVolumeController,
+        silentTestMode = silentTestMode
     )
 
     private fun AlarmRingtonePlayer.verifyPlayed(ringtone: Alarm.Ringtone, times: Int) {

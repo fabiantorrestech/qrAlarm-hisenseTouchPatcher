@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Debug "twin" build: its own name, so it can't be mistaken for the real app next to it. -->
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <string name="app_name" translatable="false" tools:ignore="MissingTranslation">QRAlarm TWIN</string>
+    <string name="eink_accessibility_label" translatable="false" tools:ignore="MissingTranslation">QRAlarm E-Ink guard (twin)</string>
+</resources>

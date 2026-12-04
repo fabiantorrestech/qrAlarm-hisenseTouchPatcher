@@ -20,6 +20,8 @@ import com.sweak.qralarm.core.designsystem.theme.Jacarta
 import com.sweak.qralarm.core.domain.alarm.AlarmNotifier
 import com.sweak.qralarm.core.domain.alarm.AlarmScheduler
 import com.sweak.qralarm.core.ui.getTimeString
+import com.sweak.qralarm.eink.diag.AlarmEventLog
+import com.sweak.qralarm.eink.diag.DiagStorage
 
 class QRAlarmManager(
     private val alarmManager: AlarmManager,
@@ -51,6 +53,8 @@ class QRAlarmManager(
             AlarmManager.AlarmClockInfo(alarmTimeInMillis, alarmInfoPendingIntent),
             alarmPendingIntent
         )
+        // E-ink fork: diagnostics event log:
+        AlarmEventLog.log(context, "ALARM_SET", "id=$alarmId time=${DiagStorage.isoLocal(alarmTimeInMillis)} isSnooze=$isSnoozeAlarm")
     }
 
     override fun stopRinging() {
@@ -131,6 +135,9 @@ class QRAlarmManager(
                 Intent(context, AlarmService::class.java),
                 PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
             )
+
+        // E-ink fork: diagnostics event log:
+        AlarmEventLog.log(context, "ALARM_CANCEL", "id=$alarmId pendingIntentExisted=${alarmPendingIntent != null}")
 
         if (alarmPendingIntent != null) {
             alarmManager.cancel(alarmPendingIntent)

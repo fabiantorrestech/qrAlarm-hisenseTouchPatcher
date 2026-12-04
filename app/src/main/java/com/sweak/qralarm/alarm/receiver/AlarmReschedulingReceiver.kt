@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import com.sweak.qralarm.core.domain.alarm.RescheduleAlarms
+import com.sweak.qralarm.eink.diag.AlarmEventLog
 import com.sweak.qralarm.eink.guard.AlarmGuard
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
@@ -37,6 +38,8 @@ class AlarmReschedulingReceiver : BroadcastReceiver() {
     )
 
     override fun onReceive(context: Context, intent: Intent) {
+        // E-ink fork: diagnostics event log:
+        AlarmEventLog.log(context, "RESCHEDULE_RECEIVER", "action=${intent.action}")
         if (intent.action in intentActionsToFilter) {
             val pendingResult = goAsync()
 

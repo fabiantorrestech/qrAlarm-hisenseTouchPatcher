@@ -3,6 +3,8 @@ package com.sweak.qralarm.alarm.service
 import com.sweak.qralarm.eink.disarm.HandsFreeDisarmRunner
 import com.sweak.qralarm.sync.SyncCoordinator
 import com.sweak.qralarm.eink.ringing.EInkRingingGuard
+import com.sweak.qralarm.eink.diag.AlarmEventLog
+import com.sweak.qralarm.eink.diag.DiagText
 import android.app.ForegroundServiceStartNotAllowedException
 import android.app.Service
 import android.content.Context
@@ -107,6 +109,8 @@ class AlarmService : Service() {
 
         val alarm = alarmsRepository.getAlarm(alarmId = alarmId)
         val verdict = alarmDeliveryValidator.validate(alarm = alarm, isSnoozeAlarm = isSnoozeAlarm)
+        // E-ink fork: diagnostics event log:
+        AlarmEventLog.log(this, "DELIVERY", DiagText.delivery(alarmId, alarm, isSnoozeAlarm, verdict))
 
         if (alarm == null || verdict !is AlarmDeliveryValidator.Verdict.Ring) {
             stopDeliveryEarly(alarmId = alarmId, isAlarmMissed = false)
@@ -123,6 +127,8 @@ class AlarmService : Service() {
     }
 
     private suspend fun stopDeliveryEarly(alarmId: Long, isAlarmMissed: Boolean) {
+        // E-ink fork: diagnostics event log:
+        AlarmEventLog.log(this, "STOP_EARLY", "id=$alarmId isAlarmMissed=$isAlarmMissed")
         qrAlarmManager.cancelUpcomingAlarmNotification(alarmId = alarmId)
 
         if (isAlarmMissed) {
@@ -154,8 +160,11 @@ class AlarmService : Service() {
         alarmServiceRingingState.onRingingStarted()
 
         session.start()
-        // E-ink fork: block volume down / keep ringer on, and publish the ringing alarm:
-        eInkRingingGuard.start(session.alarm)
+        // E-ink fork: diagnostics event log:
+        AlarmEventLog.log(this, "RING_START", "id=$alarmId silent=${if (session.isSilentTest) "yes" else "no"}")
+        // E-ink fork: block volume down / keep ringer on (skipped in silent test mode), and
+        // publish the ringing alarm:
+        eInkRingingGuard.start(session.alarm, isSilentTest = session.isSilentTest)
         // E-ink fork: beacon / earbuds listen here, independent of which screen is open:
         handsFreeDisarmRunner.start(session.alarm)
         // Phone <-> Touch sync: listen for this ring being stopped on the other device:
@@ -163,6 +172,8 @@ class AlarmService : Service() {
     }
 
     private fun stopRinging() {
+        // E-ink fork: diagnostics event log:
+        AlarmEventLog.log(this, "RING_STOP", "id=${ringingSession?.alarm?.alarmId ?: "none"} by=stopRinging")
         handsFreeDisarmRunner.stop()
         syncCoordinator.onRingStopped()
         eInkRingingGuard.stop()
@@ -208,6 +219,8 @@ class AlarmService : Service() {
     }
 
     override fun onDestroy() {
+        // E-ink fork: diagnostics event log:
+        AlarmEventLog.log(this, "RING_STOP", "id=${ringingSession?.alarm?.alarmId ?: "none"} by=onDestroy")
         handsFreeDisarmRunner.stop()
         syncCoordinator.onRingStopped()
         eInkRingingGuard.stop()

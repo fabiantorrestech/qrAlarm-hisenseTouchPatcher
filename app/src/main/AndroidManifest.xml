@@ -154,6 +154,15 @@
             android:multiprocess="false"
             android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
 
+        <!-- E-ink fork: adb-only diagnostics (silent test mode, event log dump). call() also
+             checks that the caller is root or shell. -->
+        <provider
+            android:name=".eink.diag.DiagProvider"
+            android:authorities="${applicationId}.diag"
+            android:directBootAware="true"
+            android:exported="true"
+            android:permission="android.permission.DUMP" />
+
         <receiver
             android:name=".alarm.receiver.AlarmReschedulingReceiver"
             android:directBootAware="true"

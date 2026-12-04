@@ -11,7 +11,10 @@ class AlarmVolumeController @Inject constructor(
 ) {
     private var originalSystemAlarmVolume: Int? = null
 
-    fun start(alarm: Alarm) {
+    fun start(alarm: Alarm, isSilentTest: Boolean) {
+        // E-ink fork: silent test mode changes no volume (so stop() has nothing to restore):
+        if (isSilentTest) return
+
         val alarmVolumeMode = alarm.alarmVolumeMode
 
         if (alarmVolumeMode is Alarm.AlarmVolumeMode.Custom) {

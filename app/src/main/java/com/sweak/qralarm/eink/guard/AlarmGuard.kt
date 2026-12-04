@@ -106,7 +106,11 @@ class AlarmGuard @Inject constructor(
         return repaired
     }
 
-    private fun isRegistered(alarmId: Long): Boolean =
+    /**
+     * Whether the alarm's PendingIntent still exists. AlarmManager's own registration can't be
+     * seen from the app, so this is the closest check available.
+     */
+    fun isRegistered(alarmId: Long): Boolean =
         PendingIntent.getForegroundService(
             context,
             alarmId.toInt(),

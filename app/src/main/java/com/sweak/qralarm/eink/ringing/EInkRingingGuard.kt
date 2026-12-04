@@ -60,12 +60,17 @@ class EInkRingingGuard @Inject constructor(
     private var originalRingerMode: Int? = null
     private var originalInterruptionFilter: Int? = null
 
-    /** Call right after the ringing session started (so a custom alarm volume is already set). */
-    fun start(alarm: Alarm) {
+    /**
+     * Call right after the ringing session started (so a custom alarm volume is already set).
+     * In silent test mode only the ringing alarm is published: Do Not Disturb, ringer mode and
+     * volume are left alone.
+     */
+    fun start(alarm: Alarm, isSilentTest: Boolean) {
         stop()
         val options = alarm.einkOptions
         _ringingAlarm.value = RingingAlarm(alarm.alarmId, options)
 
+        if (isSilentTest) return
         if (!options.isBlockVolumeDownEnabled && !options.isKeepRingerOnEnabled) return
 
         val maxVolume = audioManager.getStreamMaxVolume(AudioManager.STREAM_ALARM)

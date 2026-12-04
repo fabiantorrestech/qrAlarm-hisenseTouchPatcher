@@ -32,6 +32,9 @@ import com.sweak.qralarm.core.navigation.routes.AlarmRoute
 import com.sweak.qralarm.eink.DeviceProfile
 import com.sweak.qralarm.eink.LocalDeviceHasCamera
 import com.sweak.qralarm.eink.alarm.EInkAlarmOptions
+import com.sweak.qralarm.eink.diag.SilentTestFrame
+import com.sweak.qralarm.eink.diag.SilentTestMode
+import com.sweak.qralarm.eink.diag.silentTestBannerText
 import com.sweak.qralarm.eink.disarm.HandsFreeDisarmRunner
 import com.sweak.qralarm.eink.ringing.EInkRingingGuard
 import com.sweak.qralarm.sync.SyncCoordinator
@@ -72,11 +75,15 @@ class AlarmActivity : FragmentActivity() {
     @Inject
     lateinit var deviceProfile: DeviceProfile
 
+    @Inject
+    lateinit var silentTestMode: SilentTestMode
+
     private var alarmId: Long = 0L
     private var isLaunchedFromMainActivity: Boolean = false
     private var isAlarmFinishing: Boolean = false
     private var isRelaunch: Boolean = false
     private var handsFreeHint by mutableStateOf<String?>(null)
+    private var silentTestBanner by mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -106,6 +113,8 @@ class AlarmActivity : FragmentActivity() {
                 )
                 val navigator = remember { Navigator(navigationState) }
 
+                // E-ink fork: "SILENT TEST" bar while this ring is silent:
+                SilentTestFrame(bannerText = silentTestBanner) {
                 AlarmNavContent(
                     navigationState = navigationState,
                     navigator = navigator,
@@ -129,12 +138,28 @@ class AlarmActivity : FragmentActivity() {
                     },
                     onEmergencyTaskCompleted = { finishAlarm() }
                 )
+                }
               }
             }
         }
 
         observeHandsFreeDisarm()
         closeWhenStoppedElsewhere()
+        observeSilentTest()
+    }
+
+    /**
+     * E-ink fork: shows the silent test bar once this alarm's ring turned out silent, and keeps it
+     * until the screen closes (also over the stop / snooze confirmation).
+     */
+    private fun observeSilentTest() {
+        lifecycleScope.launch {
+            silentTestMode.currentRing.collect { silence ->
+                if (silence != null && silence.alarmId == alarmId) {
+                    silentTestBanner = silentTestBannerText(silence)
+                }
+            }
+        }
     }
 
     /** E-ink fork: this alarm's options while it rings, else null. */

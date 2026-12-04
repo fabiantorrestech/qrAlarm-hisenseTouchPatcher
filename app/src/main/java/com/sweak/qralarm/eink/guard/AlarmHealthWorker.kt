@@ -5,6 +5,7 @@ import androidx.work.Worker
 import androidx.work.WorkerParameters
 import com.sweak.qralarm.core.domain.alarm.AlarmsRepository
 import com.sweak.qralarm.eink.accessibility.EInkAccessibilityService
+import com.sweak.qralarm.eink.diag.AlarmEventLog
 import com.sweak.qralarm.eink.settings.EInkSettingsRepository
 import com.sweak.qralarm.eink.shizuku.ShizukuGranter
 import com.sweak.qralarm.sync.SyncCoordinator
@@ -39,9 +40,11 @@ class AlarmHealthWorker(
         val dependencies =
             EntryPointAccessors.fromApplication(applicationContext, Dependencies::class.java)
 
-        try {
+        // -1 = the repair failed (logged below):
+        val repaired = try {
             dependencies.alarmGuard().repairMissingRegistrations()
         } catch (_: Exception) { /* try again next time */
+            -1
         }
 
         if (dependencies.eInkSettingsRepository().isShizukuAutoApplyEnabled.first()) {
@@ -71,7 +74,9 @@ class AlarmHealthWorker(
         } catch (_: Throwable) {
         }
 
-        if (dependencies.alarmGuard().shouldRunFlow().first()) {
+        val shouldRunGuard = dependencies.alarmGuard().shouldRunFlow().first()
+        AlarmEventLog.log(applicationContext, "HEALTH_CHECK", "repaired=$repaired guardShouldRun=$shouldRunGuard")
+        if (shouldRunGuard) {
             dependencies.alarmGuard().startService()
         }
 

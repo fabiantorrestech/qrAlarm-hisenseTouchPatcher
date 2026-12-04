@@ -15,6 +15,8 @@ import androidx.core.app.ServiceCompat
 import com.sweak.qralarm.R
 import com.sweak.qralarm.app.activity.MainActivity
 import com.sweak.qralarm.core.domain.alarm.AlarmsRepository
+import com.sweak.qralarm.eink.diag.AlarmEventLog
+import com.sweak.qralarm.eink.diag.SilentTestMode
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -41,12 +43,16 @@ class AlarmGuardService : Service() {
     @Inject
     lateinit var notificationManager: NotificationManager
 
+    @Inject
+    lateinit var silentTestMode: SilentTestMode
+
     private val serviceScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
     private var isObserving = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        AlarmEventLog.log(this, "GUARD_START", "startId=$startId flags=$flags restarted=${intent == null}")
         createChannel()
         enterForeground(buildNotification(nextRingTime = null))
 
@@ -77,6 +83,7 @@ class AlarmGuardService : Service() {
     }
 
     override fun onDestroy() {
+        AlarmEventLog.log(this, "GUARD_STOP")
         serviceScope.cancel()
         super.onDestroy()
     }
@@ -113,7 +120,7 @@ class AlarmGuardService : Service() {
     }
 
     private fun buildNotification(nextRingTime: Long?): Notification {
-        val text = if (nextRingTime != null) {
+        val alarmText = if (nextRingTime != null) {
             val date = Date(nextRingTime)
             val day = DateFormat.format("EEE", date)
             val time = DateFormat.getTimeFormat(this).format(date)
@@ -121,6 +128,8 @@ class AlarmGuardService : Service() {
         } else {
             "Watching your alarms"
         }
+        // Checked whenever the notification is rebuilt (start, alarm changes):
+        val text = if (silentTestMode.isActive()) "SILENT TEST · $alarmText" else alarmText
 
         val contentIntent = PendingIntent.getActivity(
             this,
