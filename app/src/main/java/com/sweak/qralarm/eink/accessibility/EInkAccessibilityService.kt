@@ -109,6 +109,9 @@ class EInkAccessibilityService : AccessibilityService() {
         ringStartsJob = scope.launch {
             ringingGuard.ringStarts.collect { ringing -> onRingStarted(ringing) }
         }
+        // ringStarts has no replay: a ring that began before the service connected (e.g. the
+        // alarm restarted a killed process) gets the same check now.
+        ringingGuard.ringingAlarm.value?.let { onRingStarted(it) }
     }
 
     override fun onDestroy() {
