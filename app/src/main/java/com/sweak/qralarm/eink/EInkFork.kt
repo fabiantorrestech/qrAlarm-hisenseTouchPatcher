@@ -1,5 +1,7 @@
 package com.sweak.qralarm.eink
 
+import com.sweak.qralarm.BuildConfig
+
 /**
  * Switches for the Hisense Touch Lite (e-ink, no camera) fork.
  *
@@ -9,8 +11,14 @@ package com.sweak.qralarm.eink
  * headphones. The upstream emergency task stays available as the last resort.
  */
 object EInkFork {
-    /** False on this fork: the camera permission is never required and QR UI is hidden. */
-    const val USES_CAMERA = false
+    /**
+     * False on the e-ink build: the camera permission is never required and QR UI is hidden.
+     * True on the phone build, which works like upstream QRAlarm plus the fork's extras.
+     */
+    val USES_CAMERA: Boolean = BuildConfig.USES_CAMERA
+
+    /** True on the Hisense Touch Lite build (e-ink theme, no animations). */
+    val IS_EINK_DEVICE: Boolean = BuildConfig.IS_EINK_DEVICE
 
     /** Number of most recently asked cells that are not asked again. */
     const val RECENT_CELLS_TO_AVOID = 10

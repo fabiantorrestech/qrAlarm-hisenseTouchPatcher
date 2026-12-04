@@ -42,28 +42,30 @@ jobs:
           echo "SIGNING_STORE_FILE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
 
       - name: Unit tests
-        run: ./gradlew --no-daemon testDebugUnitTest
+        run: ./gradlew --no-daemon testEinkDebugUnitTest
 
       - name: Build signed release APK
         if: env.KEYSTORE_BASE64 != ''
         run: |
-          ./gradlew --no-daemon assembleRelease
-          if ls app/build/outputs/apk/release/*unsigned*.apk >/dev/null 2>&1; then
+          ./gradlew --no-daemon assembleEinkRelease assemblePhoneRelease
+          if ls app/build/outputs/apk/*/release/*unsigned*.apk >/dev/null 2>&1; then
             echo "::error::Release APK is unsigned - check the 4 signing secrets"; exit 1
           fi
           mkdir -p out
-          cp app/build/outputs/apk/release/*.apk "out/QRAlarm-EInk-${GITHUB_REF_NAME//\//-}.apk"
+          cp app/build/outputs/apk/eink/release/*.apk "out/QRAlarm-EInk-${GITHUB_REF_NAME//\//-}.apk"
+          cp app/build/outputs/apk/phone/release/*.apk "out/QRAlarm-Phone-${GITHUB_REF_NAME//\//-}.apk"
 
       - name: Build debug APK (no signing secrets set)
         if: env.KEYSTORE_BASE64 == ''
         run: |
-          ./gradlew --no-daemon assembleDebug
+          ./gradlew --no-daemon assembleEinkDebug assemblePhoneDebug
           mkdir -p out
-          cp app/build/outputs/apk/debug/*.apk "out/QRAlarm-EInk-debug-${GITHUB_REF_NAME//\//-}.apk"
+          cp app/build/outputs/apk/eink/debug/*.apk "out/QRAlarm-EInk-debug-${GITHUB_REF_NAME//\//-}.apk"
+          cp app/build/outputs/apk/phone/debug/*.apk "out/QRAlarm-Phone-debug-${GITHUB_REF_NAME//\//-}.apk"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: QRAlarm-EInk-apk
+          name: QRAlarm-apks
           path: out/*.apk
 
       - name: Attach APK to GitHub Release

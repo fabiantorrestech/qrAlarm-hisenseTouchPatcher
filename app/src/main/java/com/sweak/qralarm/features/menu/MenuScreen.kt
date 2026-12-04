@@ -155,7 +155,7 @@ fun MenuScreenContent(
                     .fillMaxWidth()
             ) {
                 MenuEntry(
-                    title = "E-ink device setup: code sheet, beacon, Shizuku",
+                    title = if (EInkFork.IS_EINK_DEVICE) "E-ink device setup: code sheet, beacon, Shizuku" else "Device setup: sync, beacon, Shizuku",
                     onClick = { onEvent(MenuScreenUserEvent.OnEInkSetupClicked) }
                 )
 

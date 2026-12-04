@@ -44,15 +44,36 @@ android {
     }
 
     defaultConfig {
-        // Separate id so this Hisense Touch Lite (e-ink) fork installs next to upstream QRAlarm:
-        applicationId = "com.sweak.qralarm.eink"
         minSdk = 26
         targetSdk = 37
-        versionCode = 97
-        versionName = "2.11.8-eink.1"
+        versionCode = 98
+        versionName = "2.11.8"
 
         vectorDrawables {
             useSupportLibrary = true
+        }
+    }
+
+    // Two builds of the same fork, each with its own app id so both install next to upstream
+    // QRAlarm and QRAlarm Pro:
+    //  - eink:  Hisense Touch Lite (no camera, e-ink theme, code sheet / beacon / earbuds)
+    //  - phone: a normal phone (camera + QR codes, normal themes)
+    // Both get the fork's Pro-style features, the alarm guard and phone <-> Touch sync.
+    flavorDimensions += "device"
+    productFlavors {
+        create("eink") {
+            dimension = "device"
+            applicationId = "com.sweak.qralarm.eink"
+            versionNameSuffix = "-eink.2"
+            buildConfigField("boolean", "USES_CAMERA", "false")
+            buildConfigField("boolean", "IS_EINK_DEVICE", "true")
+        }
+        create("phone") {
+            dimension = "device"
+            applicationId = "com.sweak.qralarm.sync"
+            versionNameSuffix = "-sync.1"
+            buildConfigField("boolean", "USES_CAMERA", "true")
+            buildConfigField("boolean", "IS_EINK_DEVICE", "false")
         }
     }
 

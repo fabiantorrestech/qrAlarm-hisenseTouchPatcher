@@ -616,11 +616,7 @@ private fun AddEditAlarmScreenContent(
                                     onEvent(AddEditAlarmScreenUserEvent.AlarmsChainSettingsClicked)
                                 },
                                 title = stringResource(R.string.alarms_chain),
-                                description = when (chainedRings) {
-                                    0 -> "Off: rings once"
-                                    1 -> "Rings 1 more time after you stop it"
-                                    else -> "Rings $chainedRings more times after you stop it"
-                                },
+                                description = chainDescription(chainedRings),
                                 icon = QRAlarmIcons.Chain,
                                 iconContentDescription =
                                     stringResource(R.string.content_description_chain_icon)
@@ -898,8 +894,9 @@ private fun AddEditAlarmScreenContent(
                                                 )
                                             },
                                             title = stringResource(R.string.alarms_chain),
-                                            description =
-                                                pluralStringResource(R.plurals.alarms_active, 0, 0),
+                                            description = chainDescription(
+                                                state.draft.einkOptions.chainDelaysMinutes.size
+                                            ),
                                             icon = QRAlarmIcons.Chain,
                                             iconContentDescription = stringResource(
                                                 R.string.content_description_chain_icon
@@ -1399,4 +1396,11 @@ private fun AddEditAlarmScreenContentPreview() {
             onEvent = { }
         )
     }
+}
+
+// E-ink fork: summary of the alarm's follow-up rings for the "Alarms chain" row.
+private fun chainDescription(chainedRings: Int): String = when (chainedRings) {
+    0 -> "Off: rings once"
+    1 -> "Rings 1 more time after you stop it"
+    else -> "Rings $chainedRings more times after you stop it"
 }

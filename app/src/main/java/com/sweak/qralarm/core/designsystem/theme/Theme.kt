@@ -75,8 +75,8 @@ private val EInkColorScheme = lightColorScheme(
     onErrorContainer = Color.Black
 )
 
-/** This fork always renders the e-ink scheme; the stored theme choice is ignored. */
-const val IS_EINK_THEME_FORCED = true
+/** The e-ink build always renders the e-ink scheme; the stored theme choice is ignored. */
+val IS_EINK_THEME_FORCED: Boolean = com.sweak.qralarm.BuildConfig.IS_EINK_DEVICE
 
 val LocalIsQRAlarmTheme = compositionLocalOf { false }
 
