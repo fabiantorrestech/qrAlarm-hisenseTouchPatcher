@@ -1,17 +1,24 @@
 package com.sweak.qralarm.eink.accessibility
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
 import android.app.Activity
 import android.app.Application
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.graphics.Path
+import android.graphics.Rect
+import android.hardware.display.DisplayManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
+import android.util.DisplayMetrics
+import android.view.Display
 import android.view.accessibility.AccessibilityEvent
-import android.view.accessibility.AccessibilityWindowInfo
+import android.view.accessibility.AccessibilityNodeInfo
 import com.sweak.qralarm.alarm.activity.AlarmActivity
 import com.sweak.qralarm.eink.diag.AlarmEventLog
 import com.sweak.qralarm.eink.ringing.EInkRingingGuard
@@ -25,17 +32,23 @@ import javax.inject.Inject
  * - Do not leave alarm: brings the alarm screen back when another app comes to the front.
  * Accessibility services may start activities from the background, which plain apps can't.
  *
- * Both run as one short sequence on the main thread ([runGuardStep]):
- * 1. Power menu only: global Back, then a re-check of all windows after a moment, and up to
- *    [MAX_POWER_MENU_RETRIES] more Backs while the menu is still there. Back can land on the alarm
- *    screen (the Hisense menu doesn't take focus); that screen ignores Back while ringing.
+ * Both run as one short sequence on the main thread:
+ * 1. Power menu only, two ways to close it:
+ *    - Focusless menu (Hisense `GlobalActionsEpdVerticalView`, a system_server float window that
+ *      never takes key focus, so Back reaches the alarm screen instead): one gesture tap on an
+ *      empty spot of the menu, which its own touch listener treats as "dismiss". Tapped only on
+ *      positive evidence that the menu is showing ([tryTapPowerMenu]); one retry if the menu sends
+ *      another window event.
+ *    - Any other menu (stock System UI dialogs take focus): global Back, re-sent up to
+ *      [MAX_BACK_RETRIES] times while the menu's node still exists. The alarm screen ignores Back
+ *      while ringing, so a Back that misses the menu is harmless.
  *    Never send ACTION_CLOSE_SYSTEM_DIALOGS here: on the Hisense Touch it crashed system_server
  *    (soft reboot, 2026-12-04): "Error receiving broadcast Intent { act=CLOSE_SYSTEM_DIALOGS } in
  *    GlobalActionsEpdVerticalView$3 ... IllegalArgumentException: View=GlobalActionsEpdVerticalView
  *    not attached to window manager". A dismissed power menu leaves that receiver behind.
- * 2. Once the menu is gone, check the alarm screen is in front; if not, start it and re-check a
- *    few times. A burst of window events joins the running sequence instead of being dropped, so
- *    the alarm can't be left hidden by a debounce.
+ * 2. Then check the alarm screen is in front; if not, start it and re-check a few times. A burst
+ *    of window events joins the running sequence instead of being dropped, so the alarm can't be
+ *    left hidden by a debounce.
  */
 @AndroidEntryPoint
 class EInkAccessibilityService : AccessibilityService() {
@@ -45,16 +58,27 @@ class EInkAccessibilityService : AccessibilityService() {
 
     private val handler = Handler(Looper.getMainLooper())
     private val guardStep = Runnable { runGuardStep() }
+    private val powerMenuTap = Runnable { tryTapPowerMenu() }
     private val alarmScreenTracker = AlarmScreenTracker()
 
     /** The running close-and-bring-back sequence, or null. Main thread only. */
     private var sequence: GuardSequence? = null
 
+    /**
+     * When the last power menu window event arrived (elapsedRealtime), or 0 once any other window
+     * event came after it. The evidence a tap needs.
+     */
+    private var powerMenuSeenAt = 0L
+
     private class GuardSequence(val alarmId: Long) {
         var reason: String = REASON_LEFT_APP
         var isPowerMenuOpen = false
-        var powerMenuBacksSent = 0
-        var powerMenuRetriesLeft = 0
+        var closesByTap = false
+        /** The menu's node from its window event, to see whether it's gone; null if unavailable. */
+        var menuNode: AccessibilityNodeInfo? = null
+        var tapsSent = 0
+        var backsSent = 0
+        var backRetriesLeft = 0
         var bringBackAttemptsLeft = MAX_BRING_BACK_ATTEMPTS
         var bringBackAttemptsMade = 0
     }
@@ -66,6 +90,7 @@ class EInkAccessibilityService : AccessibilityService() {
 
     override fun onDestroy() {
         handler.removeCallbacks(guardStep)
+        handler.removeCallbacks(powerMenuTap)
         sequence = null
         application.unregisterActivityLifecycleCallbacks(alarmScreenTracker)
         super.onDestroy()
@@ -73,14 +98,19 @@ class EInkAccessibilityService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null || event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
-        val ringing = ringingGuard.ringingAlarm.value ?: return
-        val eventPackage = event.packageName?.toString() ?: return
-        if (eventPackage == packageName) return
-
-        if (ringing.options.isPowerOffGuardEnabled && isPowerMenu(event, eventPackage)) {
-            onPowerMenuOpened(ringing.alarmId)
+        val ringing = ringingGuard.ringingAlarm.value
+        val eventPackage = event.packageName?.toString()
+        if (ringing == null || eventPackage == null || eventPackage == packageName) {
+            powerMenuSeenAt = 0L
             return
         }
+
+        if (ringing.options.isPowerOffGuardEnabled && isPowerMenu(event, eventPackage)) {
+            powerMenuSeenAt = SystemClock.elapsedRealtime()
+            onPowerMenuOpened(ringing.alarmId, event, eventPackage)
+            return
+        }
+        powerMenuSeenAt = 0L
 
         // The notification shade, lock screen and keyboard are System UI; leaving them alone keeps
         // the alarm's own unlock prompts working.
@@ -91,19 +121,39 @@ class EInkAccessibilityService : AccessibilityService() {
 
     override fun onInterrupt() = Unit
 
-    private fun onPowerMenuOpened(alarmId: Long) {
+    private fun onPowerMenuOpened(alarmId: Long, event: AccessibilityEvent, eventPackage: String) {
         val current = sequence?.takeIf { it.alarmId == alarmId } ?: GuardSequence(alarmId)
+        sequence = current
         current.reason = REASON_POWER_MENU
         current.isPowerMenuOpen = true
-        // Back only; see the class comment for why there's no CLOSE_SYSTEM_DIALOGS broadcast.
-        performGlobalAction(GLOBAL_ACTION_BACK)
-        current.powerMenuBacksSent = 1
-        current.powerMenuRetriesLeft = MAX_POWER_MENU_RETRIES
+        current.menuNode = try {
+            event.source
+        } catch (_: Exception) {
+            null
+        }
         current.bringBackAttemptsLeft = MAX_BRING_BACK_ATTEMPTS
-        sequence = current
-        // Re-check only after the menu had time to go, so bringing the alarm back can't race it:
         handler.removeCallbacks(guardStep)
-        handler.postDelayed(guardStep, POWER_MENU_RECHECK_MILLIS)
+        handler.removeCallbacks(powerMenuTap)
+
+        current.closesByTap = isFocuslessPowerMenu(event, eventPackage)
+        if (current.closesByTap) {
+            if (current.tapsSent >= MAX_POWER_MENU_TAPS) {
+                AlarmEventLog.log(this, "POWER_MENU_GAVE_UP") {
+                    "alarmId=$alarmId taps=${current.tapsSent} reason=max_taps"
+                }
+                current.isPowerMenuOpen = false
+                handler.post(guardStep)
+                return
+            }
+            // A moment for the menu to lay out and attach its touch listener:
+            handler.postDelayed(powerMenuTap, POWER_MENU_TAP_DELAY_MILLIS)
+        } else {
+            // Back only; see the class comment for why there's no CLOSE_SYSTEM_DIALOGS broadcast.
+            performGlobalAction(GLOBAL_ACTION_BACK)
+            current.backsSent = 1
+            current.backRetriesLeft = MAX_BACK_RETRIES
+            handler.postDelayed(guardStep, POWER_MENU_RECHECK_MILLIS)
+        }
     }
 
     private fun onOtherAppInFront(alarmId: Long) {
@@ -119,30 +169,102 @@ class EInkAccessibilityService : AccessibilityService() {
         handler.postDelayed(guardStep, LEFT_APP_CHECK_DELAY_MILLIS)
     }
 
-    private fun runGuardStep() {
+    /**
+     * Taps an empty spot of the focusless power menu, which closes it. A tap that misses the menu
+     * would land on whatever is below, so it's sent only when the menu's window event is recent
+     * and no other window event came since, and never onto a clickable part of our own screen.
+     */
+    private fun tryTapPowerMenu() {
         val current = sequence ?: return
-        val ringing = ringingGuard.ringingAlarm.value
-        if (ringing == null || ringing.alarmId != current.alarmId) {
-            sequence = null
+        if (!isStillRinging(current)) return
+
+        val evidenceAge = SystemClock.elapsedRealtime() - powerMenuSeenAt
+        if (powerMenuSeenAt == 0L || evidenceAge > POWER_MENU_EVIDENCE_MAX_AGE_MILLIS) {
+            AlarmEventLog.log(this, "POWER_MENU_TAP_SKIPPED") {
+                "alarmId=${current.alarmId} reason=no_evidence" +
+                        (if (powerMenuSeenAt == 0L) "" else " ageMs=$evidenceAge")
+            }
+            finishPowerMenuStep(current)
             return
         }
 
+        val point = chooseTapPoint(current.menuNode)
+        if (point == null) {
+            AlarmEventLog.log(this, "POWER_MENU_TAP_SKIPPED") {
+                "alarmId=${current.alarmId} reason=no_safe_point"
+            }
+            finishPowerMenuStep(current)
+            return
+        }
+
+        current.tapsSent++
+        val (x, y) = point
+        val gesture = GestureDescription.Builder()
+            .addStroke(
+                GestureDescription.StrokeDescription(
+                    Path().apply { moveTo(x.toFloat(), y.toFloat()) },
+                    0L,
+                    TAP_DURATION_MILLIS
+                )
+            )
+            .build()
+        val callback = object : AccessibilityService.GestureResultCallback() {
+            override fun onCompleted(gestureDescription: GestureDescription?) =
+                logTap(current, x, y, "completed")
+
+            override fun onCancelled(gestureDescription: GestureDescription?) =
+                logTap(current, x, y, "cancelled")
+        }
+        val isDispatched = try {
+            dispatchGesture(gesture, callback, handler)
+        } catch (_: Exception) {
+            false
+        }
+        if (!isDispatched) logTap(current, x, y, "not_dispatched")
+        handler.postDelayed(guardStep, POWER_MENU_RECHECK_MILLIS)
+    }
+
+    private fun logTap(current: GuardSequence, x: Int, y: Int, gestureResult: String) {
+        AlarmEventLog.log(this, "POWER_MENU_TAP") {
+            "$x,$y alarmId=${current.alarmId} tap=${current.tapsSent} gesture=$gestureResult"
+        }
+    }
+
+    /** Ends the power menu step without a re-check and moves on to the bring-back check. */
+    private fun finishPowerMenuStep(current: GuardSequence) {
+        current.isPowerMenuOpen = false
+        handler.removeCallbacks(guardStep)
+        handler.post(guardStep)
+    }
+
+    private fun isStillRinging(current: GuardSequence): Boolean {
+        val ringing = ringingGuard.ringingAlarm.value
+        if (ringing != null && ringing.alarmId == current.alarmId) return true
+        sequence = null
+        handler.removeCallbacks(guardStep)
+        handler.removeCallbacks(powerMenuTap)
+        return false
+    }
+
+    private fun runGuardStep() {
+        val current = sequence ?: return
+        if (!isStillRinging(current)) return
+
         if (current.isPowerMenuOpen) {
-            // Unknown (null, no window list): the first Back counts as having closed it.
-            val isShowing = isPowerMenuShowing()
-            if (isShowing == true && current.powerMenuRetriesLeft > 0) {
-                current.powerMenuRetriesLeft--
+            val menuState = powerMenuNodeState(current.menuNode)
+            if (!current.closesByTap && menuState == MENU_PRESENT && current.backRetriesLeft > 0) {
+                current.backRetriesLeft--
                 // The alarm screen ignores Back while ringing, so this can't send it away:
                 performGlobalAction(GLOBAL_ACTION_BACK)
-                current.powerMenuBacksSent++
+                current.backsSent++
                 handler.postDelayed(guardStep, POWER_MENU_RECHECK_MILLIS)
                 return
             }
             current.isPowerMenuOpen = false
-            val event = if (isShowing == true) "POWER_MENU_GAVE_UP" else "POWER_MENU_CLOSED"
+            val how = if (current.closesByTap) "taps=${current.tapsSent}" else "backs=${current.backsSent}"
+            val event = if (menuState == MENU_PRESENT) "POWER_MENU_GAVE_UP" else "POWER_MENU_CLOSED"
             AlarmEventLog.log(this, event) {
-                "alarmId=${current.alarmId} backs=${current.powerMenuBacksSent} " +
-                        "stillShowing=$isShowing"
+                "alarmId=${current.alarmId} $how menuNode=$menuState"
             }
         }
 
@@ -168,6 +290,112 @@ class EInkAccessibilityService : AccessibilityService() {
                     (error?.let { " error=$it" } ?: "")
         }
         handler.postDelayed(guardStep, BRING_BACK_RECHECK_MILLIS)
+    }
+
+    /**
+     * Whether the menu's node still exists: [MENU_GONE] when it can't be refreshed any more,
+     * [MENU_UNKNOWN] without a node. Only used for logging and the Back retries, never to allow a
+     * tap (a node of an untracked window may fail to refresh while the menu is still there).
+     */
+    private fun powerMenuNodeState(node: AccessibilityNodeInfo?): String {
+        if (node == null) return MENU_UNKNOWN
+        return try {
+            if (node.refresh()) MENU_PRESENT else MENU_GONE
+        } catch (_: Exception) {
+            MENU_UNKNOWN
+        }
+    }
+
+    /**
+     * Picks a point that is empty on the menu and not on (or near) anything clickable of our own
+     * screen. Candidates start at 50% width, 80% height (on the Touch: the empty band between the
+     * Reboot button and the "Tips" line) and spread up and down from there, each row trying the
+     * middle, then the left and right. Null when no candidate is safe.
+     */
+    private fun chooseTapPoint(menuNode: AccessibilityNodeInfo?): Pair<Int, Int>? {
+        val (width, height) = screenSize() ?: return null
+        val screenArea = width.toLong() * height
+        val menuParts = menuNode?.let { node ->
+            nodeRects(topmostAncestor(node)) { rect, _ ->
+                // Skip the menu's full-screen background: only its buttons and texts count.
+                rect.width().toLong() * rect.height() < screenArea / 2
+            }
+        }.orEmpty().map { inflated(it, MENU_PART_MARGIN_PX) }
+        val ourClickables = ourClickableRects().map { inflated(it, OWN_CLICKABLE_MARGIN_PX) }
+
+        for (yFraction in TAP_Y_FRACTIONS) {
+            for (xFraction in TAP_X_FRACTIONS) {
+                val x = (width * xFraction).toInt()
+                val y = (height * yFraction).toInt()
+                val isOnMenuPart = menuParts.any { it.contains(x, y) }
+                val isOnOurClickable = ourClickables.any { it.contains(x, y) }
+                if (!isOnMenuPart && !isOnOurClickable) return x to y
+            }
+        }
+        return null
+    }
+
+    /** Bounds of clickable / editable nodes of our own window, if it's the active one. */
+    private fun ourClickableRects(): List<Rect> = try {
+        val root = rootInActiveWindow
+        if (root == null || root.packageName?.toString() != packageName) {
+            emptyList()
+        } else {
+            nodeRects(root) { _, node ->
+                node.isClickable || node.isLongClickable || node.isEditable || node.isCheckable
+            }
+        }
+    } catch (_: Exception) {
+        emptyList()
+    }
+
+    private fun topmostAncestor(node: AccessibilityNodeInfo): AccessibilityNodeInfo {
+        var top = node
+        repeat(MAX_ANCESTOR_STEPS) {
+            top = top.parent ?: return top
+        }
+        return top
+    }
+
+    /** Screen bounds of [root] and its descendants that pass [include], at most MAX_NODES. */
+    private fun nodeRects(
+        root: AccessibilityNodeInfo,
+        include: (Rect, AccessibilityNodeInfo) -> Boolean
+    ): List<Rect> {
+        val rects = mutableListOf<Rect>()
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.addLast(root)
+        var visited = 0
+        while (queue.isNotEmpty() && visited < MAX_NODES) {
+            val node = queue.removeFirst()
+            visited++
+            try {
+                val rect = Rect()
+                node.getBoundsInScreen(rect)
+                if (!rect.isEmpty && node.isVisibleToUser && include(rect, node)) rects.add(rect)
+                for (index in 0 until node.childCount) {
+                    node.getChild(index)?.let { queue.addLast(it) }
+                }
+            } catch (_: Exception) {
+            }
+        }
+        return rects
+    }
+
+    private fun inflated(rect: Rect, margin: Int) =
+        Rect(rect.left - margin, rect.top - margin, rect.right + margin, rect.bottom + margin)
+
+    /** The full display size in pixels (the menu covers all of it), or null. */
+    private fun screenSize(): Pair<Int, Int>? = try {
+        val display = getSystemService(DisplayManager::class.java)?.getDisplay(Display.DEFAULT_DISPLAY)
+        val metrics = DisplayMetrics()
+        @Suppress("DEPRECATION")
+        display?.getRealMetrics(metrics)
+        val width = if (display != null) metrics.widthPixels else resources.displayMetrics.widthPixels
+        val height = if (display != null) metrics.heightPixels else resources.displayMetrics.heightPixels
+        if (width > 0 && height > 0) width to height else null
+    } catch (_: Exception) {
+        null
     }
 
     /** Null when started, else the error. */
@@ -207,34 +435,13 @@ class EInkAccessibilityService : AccessibilityService() {
     }
 
     /**
-     * Whether a power menu window is still on screen; null if the window list isn't available.
-     * The Hisense menu doesn't take focus, so all windows are checked, not just the active one.
+     * A power menu drawn by system_server itself (package "android"), like the Hisense EPD one:
+     * it never takes key focus, so Back can't close it. System UI's menus are dialogs that do.
      */
-    private fun isPowerMenuShowing(): Boolean? {
-        val allWindows = try {
-            windows
-        } catch (_: Exception) {
-            return null
-        }
-        if (allWindows.isNullOrEmpty()) return null
-        return allWindows.any { window -> looksLikePowerMenu(window) }
-    }
-
-    private fun looksLikePowerMenu(window: AccessibilityWindowInfo): Boolean = try {
-        val isSystemWindow = window.type == AccessibilityWindowInfo.TYPE_SYSTEM
-        val root = window.root
-        val rootPackage = root?.packageName?.toString().orEmpty()
-        when {
-            isSystemWindow && hasPowerMenuClassName(window.title) -> true
-            root == null || !isPowerMenuPackage(rootPackage) -> false
-            hasPowerMenuClassName(root.className) -> true
-            else -> POWER_MENU_WORDS.any { word ->
-                root.findAccessibilityNodeInfosByText(word).isNotEmpty()
-            }
-        }
-    } catch (_: Exception) {
-        false
-    }
+    private fun isFocuslessPowerMenu(event: AccessibilityEvent, eventPackage: String): Boolean =
+        eventPackage == "android" ||
+                eventPackage.contains("hisense", ignoreCase = true) ||
+                event.className?.toString()?.contains("Epd", ignoreCase = true) == true
 
     private fun isPowerMenuPackage(eventPackage: String): Boolean =
         eventPackage == "android" || eventPackage == SYSTEM_UI_PACKAGE ||
@@ -270,9 +477,27 @@ class EInkAccessibilityService : AccessibilityService() {
         private const val REASON_POWER_MENU = "power_menu"
         private const val REASON_LEFT_APP = "left_app"
 
+        private const val MENU_PRESENT = "present"
+        private const val MENU_GONE = "gone"
+        private const val MENU_UNKNOWN = "unknown"
+
         /** Time for the power menu to close before it is checked again. */
         private const val POWER_MENU_RECHECK_MILLIS = 300L
-        private const val MAX_POWER_MENU_RETRIES = 2
+        private const val MAX_BACK_RETRIES = 2
+
+        /** One tap, plus one retry if the menu sends another window event. */
+        private const val MAX_POWER_MENU_TAPS = 2
+        private const val POWER_MENU_TAP_DELAY_MILLIS = 150L
+        private const val POWER_MENU_EVIDENCE_MAX_AGE_MILLIS = 500L
+        private const val TAP_DURATION_MILLIS = 50L
+        private const val MENU_PART_MARGIN_PX = 16
+        private const val OWN_CLICKABLE_MARGIN_PX = 32
+        private val TAP_Y_FRACTIONS =
+            listOf(0.80, 0.77, 0.83, 0.74, 0.86, 0.71, 0.89, 0.68, 0.92, 0.65, 0.62)
+        private val TAP_X_FRACTIONS = listOf(0.50, 0.20, 0.80)
+        private const val MAX_ANCESTOR_STEPS = 20
+        private const val MAX_NODES = 400
+
         private const val LEFT_APP_CHECK_DELAY_MILLIS = 200L
         /** Bring-back attempts per sequence, BRING_BACK_RECHECK_MILLIS apart (about 2 s). */
         private const val MAX_BRING_BACK_ATTEMPTS = 3

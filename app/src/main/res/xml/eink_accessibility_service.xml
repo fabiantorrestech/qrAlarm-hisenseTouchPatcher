@@ -1,11 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- E-ink fork: only window changes are needed, to spot the power menu or another app.
-     flagRetrieveInteractiveWindows lets the service see every window: the Hisense power menu
-     never takes focus, so checking whether it closed needs more than the active window. -->
+     canPerformGestures: the Hisense power menu never takes key focus, so Back can't close it;
+     one tap on an empty spot of the menu does. -->
 <accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
     android:accessibilityEventTypes="typeWindowStateChanged"
     android:accessibilityFeedbackType="feedbackGeneric"
-    android:accessibilityFlags="flagDefault|flagRetrieveInteractiveWindows"
+    android:accessibilityFlags="flagDefault"
+    android:canPerformGestures="true"
     android:canRetrieveWindowContent="true"
     android:description="@string/eink_accessibility_description"
     android:notificationTimeout="100" />
