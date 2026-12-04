@@ -110,7 +110,7 @@ class AlarmService : Service() {
         val alarm = alarmsRepository.getAlarm(alarmId = alarmId)
         val verdict = alarmDeliveryValidator.validate(alarm = alarm, isSnoozeAlarm = isSnoozeAlarm)
         // E-ink fork: diagnostics event log:
-        AlarmEventLog.log(this, "DELIVERY", DiagText.delivery(alarmId, alarm, isSnoozeAlarm, verdict))
+        AlarmEventLog.log(this, "DELIVERY") { DiagText.delivery(alarmId, alarm, isSnoozeAlarm, verdict) }
 
         if (alarm == null || verdict !is AlarmDeliveryValidator.Verdict.Ring) {
             stopDeliveryEarly(alarmId = alarmId, isAlarmMissed = false)

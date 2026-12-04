@@ -54,7 +54,7 @@ class QRAlarmManager(
             alarmPendingIntent
         )
         // E-ink fork: diagnostics event log:
-        AlarmEventLog.log(context, "ALARM_SET", "id=$alarmId time=${DiagStorage.isoLocal(alarmTimeInMillis)} isSnooze=$isSnoozeAlarm")
+        AlarmEventLog.log(context, "ALARM_SET") { "id=$alarmId time=${DiagStorage.isoLocal(alarmTimeInMillis)} isSnooze=$isSnoozeAlarm" }
     }
 
     override fun stopRinging() {

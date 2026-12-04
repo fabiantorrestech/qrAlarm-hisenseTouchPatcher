@@ -72,9 +72,11 @@ class AlarmActivity : FragmentActivity() {
     @Inject
     lateinit var eInkRingingGuard: EInkRingingGuard
 
+    // E-ink fork: the device's camera answer (per-device dismiss method):
     @Inject
     lateinit var deviceProfile: DeviceProfile
 
+    // E-ink fork: silent test mode, for the "SILENT TEST" bar:
     @Inject
     lateinit var silentTestMode: SilentTestMode
 

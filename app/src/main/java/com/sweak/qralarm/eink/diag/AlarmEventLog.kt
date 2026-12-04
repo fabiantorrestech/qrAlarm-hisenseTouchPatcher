@@ -28,8 +28,16 @@ object AlarmEventLog {
     private val timeFormat = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSS")
 
     fun log(context: Context, event: String, details: String = "") {
+        log(context, event) { details }
+    }
+
+    /**
+     * Like [log], but [details] is built inside the log's own try/catch: use it whenever building
+     * the details could throw, so a diagnostics bug never reaches the alarm code calling it.
+     */
+    fun log(context: Context, event: String, details: () -> String) {
         try {
-            val singleLineDetails = details.replace('\n', ' ').replace('\r', ' ')
+            val singleLineDetails = details().replace('\n', ' ').replace('\r', ' ')
             val line = "${LocalDateTime.now().format(timeFormat)} | ${Process.myPid()} | " +
                     "$event | $singleLineDetails"
 

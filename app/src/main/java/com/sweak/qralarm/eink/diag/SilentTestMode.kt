@@ -44,7 +44,19 @@ class SilentTestMode @Inject constructor(
             // Unreadable: ring normally rather than silence a real alarm.
             0L
         }
-        return until.takeIf { it > System.currentTimeMillis() }
+        val remainingMillis = until - System.currentTimeMillis()
+        if (remainingMillis <= 0L) return null
+
+        // The cap is enforced on read too: after the clock jumped backward, a window could
+        // otherwise last far longer than 12 h and silence a real alarm.
+        if (remainingMillis > MAX_MINUTES * 60_000L) {
+            try {
+                DiagStorage.prefs(context).edit().remove(KEY_SILENT_UNTIL).commit()
+            } catch (_: Exception) {
+            }
+            return null
+        }
+        return until
     }
 
     /** Silent for [minutes] (clamped to 0..720) from now; 0 turns it off. Returns the end, or 0. */
