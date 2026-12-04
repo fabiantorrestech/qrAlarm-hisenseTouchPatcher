@@ -53,6 +53,14 @@ class EInkRingingGuard @Inject constructor(
         _externalStops.tryEmit(alarmId)
     }
 
+    private val _ringStarts = MutableSharedFlow<RingingAlarm>(extraBufferCapacity = 8)
+    /**
+     * Every ring start, snooze and chain re-rings included (each goes through [start]). The
+     * accessibility service uses it to bring the alarm screen forward when Android only showed a
+     * heads-up notification.
+     */
+    val ringStarts: SharedFlow<RingingAlarm> = _ringStarts.asSharedFlow()
+
     private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
     private var enforceJob: Job? = null
 
@@ -68,7 +76,9 @@ class EInkRingingGuard @Inject constructor(
     fun start(alarm: Alarm, isSilentTest: Boolean) {
         stop()
         val options = alarm.einkOptions
-        _ringingAlarm.value = RingingAlarm(alarm.alarmId, options)
+        val ringingAlarm = RingingAlarm(alarm.alarmId, options)
+        _ringingAlarm.value = ringingAlarm
+        _ringStarts.tryEmit(ringingAlarm)
 
         if (isSilentTest) return
         if (!options.isBlockVolumeDownEnabled && !options.isKeepRingerOnEnabled) return
