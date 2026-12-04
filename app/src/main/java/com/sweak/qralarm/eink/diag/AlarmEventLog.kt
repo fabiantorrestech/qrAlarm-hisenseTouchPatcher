@@ -8,6 +8,9 @@ import android.os.Process
 import android.util.Log
 import java.io.File
 import java.io.FileOutputStream
+import java.util.concurrent.Callable
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
@@ -17,6 +20,9 @@ import java.time.format.DateTimeFormatter
  *
  * Lives in device-protected storage (`files/diag/events.log`), keeps at most ~256 KB and is
  * mirrored to logcat (tag `QRAlarmDiag`). Never throws: logging must not break an alarm.
+ *
+ * File I/O runs on a single background thread, never on the caller's (often main) thread; the
+ * logcat mirror is immediate. [read] waits for queued writes so a dump includes every event.
  */
 object AlarmEventLog {
     private const val TAG = "QRAlarmDiag"
@@ -25,6 +31,9 @@ object AlarmEventLog {
     private const val MAX_EXIT_REASONS = 5
 
     private val lock = Any()
+    private val writer = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "QRAlarmDiagLog").apply { isDaemon = true }
+    }
     private val timeFormat = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss.SSS")
 
     fun log(context: Context, event: String, details: String = "") {
@@ -46,25 +55,37 @@ object AlarmEventLog {
             } catch (_: Throwable) { /* logcat unavailable, e.g. in unit tests */
             }
 
-            synchronized(lock) {
-                val file = logFile(context)
-                file.parentFile?.mkdirs()
-                FileOutputStream(file, true).use { output ->
-                    output.write("$line\n".toByteArray(Charsets.UTF_8))
-                    output.flush()
+            writer.execute {
+                try {
+                    appendLine(context, line)
+                } catch (_: Throwable) {
                 }
-                if (file.length() > MAX_BYTES) keepNewestHalf(file)
             }
         } catch (_: Throwable) {
         }
     }
 
-    /** The whole log, or a note why it couldn't be read. */
-    fun read(context: Context): String = try {
+    private fun appendLine(context: Context, line: String) {
         synchronized(lock) {
             val file = logFile(context)
-            if (file.exists()) file.readText(Charsets.UTF_8) else "(no events logged yet)\n"
+            file.parentFile?.mkdirs()
+            FileOutputStream(file, true).use { output ->
+                output.write("$line\n".toByteArray(Charsets.UTF_8))
+                output.flush()
+            }
+            if (file.length() > MAX_BYTES) keepNewestHalf(file)
         }
+    }
+
+    /** The whole log, or a note why it couldn't be read. */
+    fun read(context: Context): String = try {
+        // Queued behind pending writes, so the dump includes every event logged before the call.
+        writer.submit(Callable {
+            synchronized(lock) {
+                val file = logFile(context)
+                if (file.exists()) file.readText(Charsets.UTF_8) else "(no events logged yet)\n"
+            }
+        }).get(5, TimeUnit.SECONDS)
     } catch (exception: Exception) {
         "(event log unreadable: $exception)\n"
     }
@@ -77,6 +98,14 @@ object AlarmEventLog {
         log(context, "PROCESS_START", "sdk=${Build.VERSION.SDK_INT}")
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
 
+        // The exit-reason lookup is a binder call: keep it off the main thread (Application.onCreate).
+        try {
+            writer.execute { logEarlierProcessExits(context) }
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun logEarlierProcessExits(context: Context) {
         try {
             val prefs = DiagStorage.prefs(context)
             val lastLoggedMillis = prefs.getLong(KEY_LAST_EXIT_REASON_MILLIS, 0L)
@@ -96,7 +125,7 @@ object AlarmEventLog {
                 )
             }
             newExits.lastOrNull()?.let {
-                prefs.edit().putLong(KEY_LAST_EXIT_REASON_MILLIS, it.timestamp).commit()
+                prefs.edit().putLong(KEY_LAST_EXIT_REASON_MILLIS, it.timestamp).apply()
             }
         } catch (exception: Throwable) {
             log(context, "PROCESS_EXIT", "unavailable: $exception")
