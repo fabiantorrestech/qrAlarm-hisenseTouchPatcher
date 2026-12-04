@@ -96,7 +96,7 @@ class QRAlarmApplication : Application(), Configuration.Provider {
     private fun reconcileAlarmsOnStart() {
         applicationScope.launch(Dispatchers.IO) {
             try {
-                alarmReconciler.reconcile(reason = "process_start")
+                alarmReconciler.reconcile(reason = AlarmReconciler.REASON_PROCESS_START)
             } catch (_: Exception) { /* the health check retries within 15 minutes */
             }
         }

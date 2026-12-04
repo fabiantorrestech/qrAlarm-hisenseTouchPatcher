@@ -1,11 +1,15 @@
 package com.sweak.qralarm.eink.chain
 
+import android.content.Context
 import com.sweak.qralarm.core.domain.alarm.AlarmDismissListener
 import com.sweak.qralarm.core.domain.alarm.AlarmNotifier
 import com.sweak.qralarm.core.domain.alarm.AlarmScheduler
 import com.sweak.qralarm.core.domain.alarm.AlarmsRepository
 import com.sweak.qralarm.core.domain.alarm.DismissAlarm
+import com.sweak.qralarm.eink.diag.AlarmEventLog
 import com.sweak.qralarm.eink.guard.AlarmScheduleLock
+import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import com.sweak.qralarm.eink.settings.EInkSettingsRepository
 import java.time.Clock
 import java.time.Instant
@@ -18,6 +22,7 @@ import javax.inject.Inject
  * know how to handle it.
  */
 class AlarmChain @Inject constructor(
+    @param:ApplicationContext private val context: Context,
     private val alarmsRepository: AlarmsRepository,
     private val alarmScheduler: AlarmScheduler,
     private val alarmNotifier: AlarmNotifier,
@@ -25,6 +30,25 @@ class AlarmChain @Inject constructor(
     private val clock: Clock,
     private val alarmScheduleLock: AlarmScheduleLock
 ) : AlarmDismissListener {
+
+    /**
+     * Called by AlarmService once a ring started. A fresh occurrence (not a snooze or chain
+     * re-ring, which are both isSnooze=true) starts its own chain: progress left behind by an
+     * earlier occurrence whose chain never finished (e.g. a re-ring killed mid-ring, so its stop
+     * never ran) would otherwise end this one's chain at once. A resumed ring passes its original
+     * isSnooze, so a resumed chain re-ring keeps its progress.
+     */
+    suspend fun onRingStarted(alarmId: Long, isSnoozeAlarm: Boolean?) {
+        if (isSnoozeAlarm != false) return
+        try {
+            val stale = settings.getChainProgress(alarmId) ?: return
+            settings.setChainProgress(alarmId, null)
+            AlarmEventLog.log(context, "CHAIN_RESET", "id=$alarmId nextIndex=${stale.nextIndex}")
+        } catch (exception: CancellationException) {
+            throw exception
+        } catch (_: Exception) { /* settings unreadable: never break a ring for this */
+        }
+    }
 
     override suspend fun onAlarmDismissed(alarmId: Long, reason: DismissAlarm.Reason) {
         val continuesChain = reason == DismissAlarm.Reason.CodeScanned ||
