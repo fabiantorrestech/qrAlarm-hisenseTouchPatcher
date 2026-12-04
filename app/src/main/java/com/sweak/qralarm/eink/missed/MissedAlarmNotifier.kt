@@ -60,7 +60,12 @@ class MissedAlarmNotifier @Inject constructor(
             AlarmEventLog.log(context, "ALARM_MISSED_NOTIFY_FAILED") { exception.toString() }
         }
 
-        userDataRepository.setAlarmMissedDetected(detected = true)
+        try {
+            userDataRepository.setAlarmMissedDetected(detected = true)
+        } catch (exception: Exception) {
+            // A DataStore error must not stop the service's stop path either:
+            AlarmEventLog.log(context, "ALARM_MISSED_FLAG_FAILED") { exception.toString() }
+        }
     }
 
     private fun postNotification(alarmId: Long, scheduledMillis: Long, lateMillis: Long) {

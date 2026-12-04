@@ -1,5 +1,6 @@
 package com.sweak.qralarm.core.domain.alarm
 
+import com.sweak.qralarm.eink.guard.AlarmScheduleLock
 import assertk.assertThat
 import assertk.assertions.isFalse
 import assertk.assertions.isNotNull
@@ -16,6 +17,7 @@ class DisableAlarmTest {
     private val alarmsRepository = FakeAlarmsRepository()
     private val alarmScheduler = mockk<AlarmScheduler>(relaxUnitFun = true)
     private val disableAlarm = DisableAlarm(
+        alarmScheduleLock = AlarmScheduleLock(),
         alarmScheduler = alarmScheduler,
         alarmsRepository = alarmsRepository
     )

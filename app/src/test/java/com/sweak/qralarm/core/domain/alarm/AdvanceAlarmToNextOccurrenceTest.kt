@@ -1,5 +1,6 @@
 package com.sweak.qralarm.core.domain.alarm
 
+import com.sweak.qralarm.eink.guard.AlarmScheduleLock
 import assertk.assertThat
 import assertk.assertions.isFalse
 import assertk.assertions.isNotNull
@@ -28,12 +29,14 @@ class AdvanceAlarmToNextOccurrenceTest {
         AdvanceAlarmToNextOccurrence(
             alarmsRepository = alarmsRepository,
             setAlarm = SetAlarm(
+                alarmScheduleLock = AlarmScheduleLock(),
                 alarmScheduler = alarmScheduler,
                 alarmNotifier = alarmNotifier,
                 alarmsRepository = alarmsRepository,
                 clock = fixedClock(now)
             ),
             disableAlarm = DisableAlarm(
+                alarmScheduleLock = AlarmScheduleLock(),
                 alarmScheduler = alarmScheduler,
                 alarmsRepository = alarmsRepository
             )

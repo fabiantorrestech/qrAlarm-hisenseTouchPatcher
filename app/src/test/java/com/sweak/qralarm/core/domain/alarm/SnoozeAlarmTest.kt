@@ -1,5 +1,6 @@
 package com.sweak.qralarm.core.domain.alarm
 
+import com.sweak.qralarm.eink.guard.AlarmScheduleLock
 import assertk.all
 import assertk.assertThat
 import assertk.assertions.isEqualTo
@@ -30,6 +31,7 @@ class SnoozeAlarmTest {
         now: LocalDateTime,
         isReschedulingCurrentOrMissedSnooze: Boolean = false
     ) = SnoozeAlarm(
+        alarmScheduleLock = AlarmScheduleLock(),
         alarmScheduler = alarmScheduler,
         alarmNotifier = alarmNotifier,
         alarmsRepository = alarmsRepository,

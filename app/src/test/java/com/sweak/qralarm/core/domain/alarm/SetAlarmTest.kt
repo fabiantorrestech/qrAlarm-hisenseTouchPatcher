@@ -1,5 +1,6 @@
 package com.sweak.qralarm.core.domain.alarm
 
+import com.sweak.qralarm.eink.guard.AlarmScheduleLock
 import assertk.assertThat
 import assertk.assertions.isEqualTo
 import assertk.assertions.isNotNull
@@ -30,6 +31,7 @@ class SetAlarmTest {
         now: LocalDateTime,
         isReschedulingMissedAlarm: Boolean = false
     ) = SetAlarm(
+        alarmScheduleLock = AlarmScheduleLock(),
         alarmScheduler = alarmScheduler,
         alarmNotifier = alarmNotifier,
         alarmsRepository = alarmsRepository,

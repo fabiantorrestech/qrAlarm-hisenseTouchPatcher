@@ -1,5 +1,6 @@
 package com.sweak.qralarm.core.domain.alarm
 
+import com.sweak.qralarm.eink.guard.AlarmScheduleLock
 import assertk.assertThat
 import assertk.assertions.isFalse
 import assertk.assertions.prop
@@ -24,6 +25,7 @@ class HandleEarlyStoppedAlarmTest {
 
     private suspend fun handleEarlyStoppedAlarm(alarmId: Long, now: LocalDateTime) {
         val disableAlarm = DisableAlarm(
+            alarmScheduleLock = AlarmScheduleLock(),
             alarmScheduler = alarmScheduler,
             alarmsRepository = alarmsRepository
         )
@@ -33,6 +35,7 @@ class HandleEarlyStoppedAlarmTest {
             advanceAlarmToNextOccurrence = AdvanceAlarmToNextOccurrence(
                 alarmsRepository = alarmsRepository,
                 setAlarm = SetAlarm(
+                    alarmScheduleLock = AlarmScheduleLock(),
                     alarmScheduler = alarmScheduler,
                     alarmNotifier = alarmNotifier,
                     alarmsRepository = alarmsRepository,

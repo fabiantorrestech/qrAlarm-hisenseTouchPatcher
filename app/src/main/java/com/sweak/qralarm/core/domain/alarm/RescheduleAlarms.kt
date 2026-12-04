@@ -43,13 +43,7 @@ class RescheduleAlarms @Inject constructor(
                             )
                             // If it was missed by more than five minutes - notify the user:
                         } else {
-                            alarmNotifier.notifyAboutMissedAlarm()
-                            userDataRepository.setAlarmMissedDetected(detected = true)
-                            alarmsRepository.setAlarmSnoozed(
-                                alarmId = alarm.alarmId,
-                                snoozed = false
-                            )
-                            advanceAlarmToNextOccurrence(alarmId = alarm.alarmId)
+                            handleMissedAlarm(alarm = alarm)
                         }
                         // The snoozed alarm is still in the future - reschedule:
                     } else {
@@ -73,9 +67,7 @@ class RescheduleAlarms @Inject constructor(
                             )
                             // If it was missed by more than five minutes - notify the user:
                         } else {
-                            alarmNotifier.notifyAboutMissedAlarm()
-                            userDataRepository.setAlarmMissedDetected(detected = true)
-                            advanceAlarmToNextOccurrence(alarmId = alarm.alarmId)
+                            handleMissedAlarm(alarm = alarm)
                         }
                         // The alarm is still in the future - reschedule:
                     } else {
@@ -87,5 +79,24 @@ class RescheduleAlarms @Inject constructor(
                 }
             }
         }
+    }
+
+    /**
+     * An alarm missed by more than five minutes: tells the user and moves the alarm on to its
+     * next occurrence (a one-time alarm is disabled).
+     * E-ink fork: public so AlarmReconciler handles missed alarms exactly like boot does.
+     */
+    suspend fun handleMissedAlarm(alarm: Alarm) {
+        alarmNotifier.notifyAboutMissedAlarm()
+        userDataRepository.setAlarmMissedDetected(detected = true)
+
+        if (alarm.snoozeConfig.isAlarmSnoozed) {
+            alarmsRepository.setAlarmSnoozed(
+                alarmId = alarm.alarmId,
+                snoozed = false
+            )
+        }
+
+        advanceAlarmToNextOccurrence(alarmId = alarm.alarmId)
     }
 }

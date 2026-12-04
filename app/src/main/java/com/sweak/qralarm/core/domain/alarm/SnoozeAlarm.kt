@@ -1,5 +1,6 @@
 package com.sweak.qralarm.core.domain.alarm
 
+import com.sweak.qralarm.eink.guard.AlarmScheduleLock
 import java.time.Clock
 import java.time.ZonedDateTime
 import javax.inject.Inject
@@ -8,9 +9,18 @@ class SnoozeAlarm @Inject constructor(
     private val alarmScheduler: AlarmScheduler,
     private val alarmNotifier: AlarmNotifier,
     private val alarmsRepository: AlarmsRepository,
-    private val clock: Clock
+    private val clock: Clock,
+    private val alarmScheduleLock: AlarmScheduleLock
 ) {
+    // E-ink fork: serialized with AlarmReconciler, see eink/guard/AlarmScheduleLock.kt:
     suspend operator fun invoke(
+        alarmId: Long,
+        isReschedulingCurrentOrMissedSnooze: Boolean
+    ): Result = alarmScheduleLock.withLock {
+        snoozeAlarmLocked(alarmId, isReschedulingCurrentOrMissedSnooze)
+    }
+
+    private suspend fun snoozeAlarmLocked(
         alarmId: Long,
         isReschedulingCurrentOrMissedSnooze: Boolean
     ): Result {

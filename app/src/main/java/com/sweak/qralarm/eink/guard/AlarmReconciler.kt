@@ -5,8 +5,10 @@ import android.util.Log
 import com.sweak.qralarm.core.domain.alarm.Alarm
 import com.sweak.qralarm.core.domain.alarm.AlarmScheduler
 import com.sweak.qralarm.core.domain.alarm.AlarmsRepository
+import com.sweak.qralarm.core.domain.alarm.RescheduleAlarms
 import com.sweak.qralarm.eink.diag.AlarmEventLog
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -15,20 +17,26 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * E-ink fork: re-arms every alarm the database says should ring, straight at the scheduler level.
+ * E-ink fork: makes AlarmManager match what the database says should ring.
  *
  * Hisense force-stops and freezes apps; after the app restarts or thaws, its AlarmManager
- * entries can be gone while the PendingIntents still look alive. Calling setAlarmClock again on
- * the same PendingIntent replaces the old entry, so re-arming is safe and never duplicates.
+ * entries can be gone while the PendingIntents still look alive. For an alarm still ahead, the
+ * stored time is re-armed straight at the scheduler level: setAlarmClock on the same
+ * PendingIntent replaces the old entry, so re-arming is safe and never duplicates, and no time
+ * is recomputed or written. An alarm whose time passed long enough ago that no delivery can still
+ * ring it is handled exactly like boot does (RescheduleAlarms.handleMissedAlarm: missed notice,
+ * then on to its next occurrence), so a repeating alarm doesn't stay stuck in the past.
  *
- * Read-only towards alarm data: it never writes the database and never recomputes times (that
- * is the SetAlarm use case's job). Times are taken exactly as stored.
+ * Each alarm is read and handled under [AlarmScheduleLock], so a concurrent edit, disable,
+ * delete or snooze can't be overwritten with a time read before it.
  */
 @Singleton
 class AlarmReconciler @Inject constructor(
     @param:ApplicationContext private val context: Context,
     private val alarmsRepository: AlarmsRepository,
     private val alarmScheduler: AlarmScheduler,
+    private val rescheduleAlarms: RescheduleAlarms,
+    private val alarmScheduleLock: AlarmScheduleLock,
     private val clock: Clock
 ) {
     // One reconcile at a time; a second caller waits for the first to finish, then runs.
@@ -36,83 +44,100 @@ class AlarmReconciler @Inject constructor(
 
     suspend fun reconcile(reason: String) = mutex.withLock {
         var setCount = 0
+        var missedCount = 0
         var skippedCount = 0
         var failedCount = 0
 
         alarmsRepository.getAllAlarms().first().forEach { listedAlarm ->
-            // Re-read right before arming, so a change made since the list was read wins:
-            val alarm = alarmsRepository.getAlarm(alarmId = listedAlarm.alarmId)
-            if (alarm == null) {
-                skippedCount++
-                return@forEach
-            }
-
             try {
-                if (rearm(alarm)) setCount++ else skippedCount++
+                val outcome = alarmScheduleLock.withLock { reconcileAlarm(listedAlarm.alarmId) }
+                when (outcome) {
+                    Outcome.SET -> setCount++
+                    Outcome.MISSED -> missedCount++
+                    Outcome.SKIPPED -> skippedCount++
+                }
+            } catch (exception: CancellationException) {
+                throw exception
             } catch (exception: Exception) {
                 // e.g. SecurityException when exact alarms aren't allowed; try the others:
-                Log.w(TAG, "Couldn't re-arm alarm ${alarm.alarmId}", exception)
+                Log.w(TAG, "Couldn't reconcile alarm ${listedAlarm.alarmId}", exception)
                 failedCount++
             }
         }
 
         AlarmEventLog.log(context, "RECONCILE") {
-            "reason=$reason set=$setCount skipped=$skippedCount failed=$failedCount"
+            "reason=$reason set=$setCount missed=$missedCount skipped=$skippedCount " +
+                    "failed=$failedCount"
         }
     }
 
-    /** Re-arms [alarm] if it should ring later; returns whether it did. */
-    private fun rearm(alarm: Alarm): Boolean {
-        // Ringing right now: its next registration comes from dismiss/snooze.
-        if (alarm.isAlarmRunning) return false
+    /** Runs under [AlarmScheduleLock]; reads the alarm fresh so the newest state wins. */
+    private suspend fun reconcileAlarm(alarmId: Long): Outcome {
+        val alarm = alarmsRepository.getAlarm(alarmId = alarmId) ?: return Outcome.SKIPPED
 
+        // Ringing right now: its next registration comes from dismiss/snooze.
+        if (alarm.isAlarmRunning) return Outcome.SKIPPED
+
+        // A snooze shares the alarm's PendingIntent, so a snoozed alarm is only ever handled at
+        // its snooze time, never at its regular time:
+        val isSnoozed = alarm.snoozeConfig.isAlarmSnoozed
+        val ringTime = when {
+            isSnoozed -> alarm.snoozeConfig.nextSnoozedAlarmTimeInMillis ?: return Outcome.SKIPPED
+            alarm.isAlarmEnabled -> alarm.nextAlarmTimeInMillis
+            else -> return Outcome.SKIPPED
+        }
         val now = clock.millis()
 
-        if (alarm.snoozeConfig.isAlarmSnoozed) {
-            // A snooze shares the alarm's PendingIntent, so never arm the regular time over it.
-            val snoozeTime = alarm.snoozeConfig.nextSnoozedAlarmTimeInMillis ?: return false
-            if (!isSafelyInTheFuture(snoozeTime, now)) return false
+        return when {
+            ringTime > now + NEAR_NOW_MARGIN_MILLIS -> {
+                rearm(alarm, ringTime, isSnoozed, now)
+                Outcome.SET
+            }
 
-            alarmScheduler.setAlarm(
-                alarmId = alarm.alarmId,
-                alarmTimeInMillis = snoozeTime,
-                isSnoozeAlarm = true
-            )
-            return true
+            ringTime < now - LATE_DELIVERY_WINDOW_MILLIS -> {
+                rescheduleAlarms.handleMissedAlarm(alarm = alarm)
+                Outcome.MISSED
+            }
+
+            // Near now, or recently passed: a delivery may be on its way (and may still ring).
+            else -> Outcome.SKIPPED
         }
+    }
 
-        if (!alarm.isAlarmEnabled) return false
-
-        val alarmTime = alarm.nextAlarmTimeInMillis
-        if (!isSafelyInTheFuture(alarmTime, now)) return false
-
+    private fun rearm(alarm: Alarm, ringTime: Long, isSnoozed: Boolean, now: Long) {
         alarmScheduler.setAlarm(
             alarmId = alarm.alarmId,
-            alarmTimeInMillis = alarmTime,
-            isSnoozeAlarm = false
+            alarmTimeInMillis = ringTime,
+            isSnoozeAlarm = isSnoozed
         )
+        if (isSnoozed) return
 
         // SetAlarm also schedules the "upcoming alarm" notification 2 hours before (a second,
         // separate AlarmManager entry). Same PendingIntent again, so this replaces, never adds.
         // Inside the 2-hour window SetAlarm posts the notification directly instead; that's not
         // a registration, so it's left alone here.
-        val upcomingNotificationTime = alarmTime - UPCOMING_NOTIFICATION_LEAD_MILLIS
+        val upcomingNotificationTime = ringTime - UPCOMING_NOTIFICATION_LEAD_MILLIS
         if (upcomingNotificationTime > now) {
             alarmScheduler.scheduleUpcomingAlarmNotification(
                 alarmId = alarm.alarmId,
                 upcomingAlarmNotificationTimeInMillis = upcomingNotificationTime
             )
         }
-        return true
     }
 
-    /** Past times, and times so close that a delivery may be on its way, are left alone. */
-    private fun isSafelyInTheFuture(timeInMillis: Long, now: Long): Boolean =
-        timeInMillis > now + DELIVERY_RACE_MARGIN_MILLIS
+    private enum class Outcome { SET, MISSED, SKIPPED }
 
     private companion object {
         const val TAG = "AlarmReconciler"
-        const val DELIVERY_RACE_MARGIN_MILLIS = 60_000L
+
+        // Closer than this to now, a delivery may already be on its way: don't race it.
+        const val NEAR_NOW_MARGIN_MILLIS = 60_000L
+
+        // AlarmDeliveryValidator still rings a delivery up to 10 minutes late, and a thaw right
+        // after the alarm time starts this process together with that delivery; one extra minute
+        // of margin so a late ring is never turned into "missed".
+        const val LATE_DELIVERY_WINDOW_MILLIS = 11 * 60_000L
+
         const val UPCOMING_NOTIFICATION_LEAD_MILLIS = 2 * 60 * 60 * 1000L
     }
 }

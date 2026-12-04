@@ -1,5 +1,6 @@
 package com.sweak.qralarm.core.domain.alarm
 
+import com.sweak.qralarm.eink.guard.AlarmScheduleLock
 import assertk.assertThat
 import assertk.assertions.containsExactly
 import assertk.assertions.isEqualTo
@@ -36,12 +37,14 @@ class RescheduleAlarmsTest {
     ) {
         val clock = fixedClock(now)
         val setAlarm = SetAlarm(
+            alarmScheduleLock = AlarmScheduleLock(),
             alarmScheduler = alarmScheduler,
             alarmNotifier = alarmNotifier,
             alarmsRepository = alarmsRepository,
             clock = clock
         )
         val disableAlarm = DisableAlarm(
+            alarmScheduleLock = AlarmScheduleLock(),
             alarmScheduler = alarmScheduler,
             alarmsRepository = alarmsRepository
         )
@@ -54,6 +57,7 @@ class RescheduleAlarmsTest {
             setAlarm = setAlarm,
             disableAlarm = disableAlarm,
             snoozeAlarm = SnoozeAlarm(
+                alarmScheduleLock = AlarmScheduleLock(),
                 alarmScheduler = alarmScheduler,
                 alarmNotifier = alarmNotifier,
                 alarmsRepository = alarmsRepository,

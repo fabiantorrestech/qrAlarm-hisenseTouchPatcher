@@ -5,6 +5,7 @@ import com.sweak.qralarm.core.domain.alarm.AlarmNotifier
 import com.sweak.qralarm.core.domain.alarm.AlarmScheduler
 import com.sweak.qralarm.core.domain.alarm.AlarmsRepository
 import com.sweak.qralarm.core.domain.alarm.DismissAlarm
+import com.sweak.qralarm.eink.guard.AlarmScheduleLock
 import com.sweak.qralarm.eink.settings.EInkSettingsRepository
 import java.time.Clock
 import java.time.Instant
@@ -21,7 +22,8 @@ class AlarmChain @Inject constructor(
     private val alarmScheduler: AlarmScheduler,
     private val alarmNotifier: AlarmNotifier,
     private val settings: EInkSettingsRepository,
-    private val clock: Clock
+    private val clock: Clock,
+    private val alarmScheduleLock: AlarmScheduleLock
 ) : AlarmDismissListener {
 
     override suspend fun onAlarmDismissed(alarmId: Long, reason: DismissAlarm.Reason) {
@@ -32,6 +34,11 @@ class AlarmChain @Inject constructor(
             return
         }
 
+        // Read, write and arm as one step, serialized with AlarmReconciler:
+        alarmScheduleLock.withLock { scheduleNextChainRing(alarmId) }
+    }
+
+    private suspend fun scheduleNextChainRing(alarmId: Long) {
         val alarm = alarmsRepository.getAlarm(alarmId = alarmId) ?: return
         val now = clock.millis()
         val decision = ChainPlanner.onStopped(
