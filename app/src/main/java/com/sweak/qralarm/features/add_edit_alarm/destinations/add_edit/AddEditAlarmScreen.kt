@@ -67,6 +67,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.sweak.qralarm.R
 import com.sweak.qralarm.core.designsystem.component.QRAlarmDialog
+import com.sweak.qralarm.eink.alarm.PmConfirmDialog
+import com.sweak.qralarm.eink.alarm.TimeOfDayText
 import com.sweak.qralarm.core.designsystem.icon.QRAlarmIcons
 import com.sweak.qralarm.core.designsystem.theme.BlueZodiac
 import com.sweak.qralarm.core.designsystem.theme.Jacarta
@@ -487,6 +489,9 @@ private fun AddEditAlarmScreenContent(
                                 )
                             }
                         }
+
+                        // E-ink fork: "in the morning" / "in the afternoon" / "at night" under the time.
+                        TimeOfDayText(hourOfDay = state.draft.alarmHourOfDay)
                     }
 
                     AlarmScheduleCard(
@@ -1145,6 +1150,16 @@ private fun AddEditAlarmScreenContent(
             },
             positiveButtonText = stringResource(R.string.cancel),
             negativeButtonText = stringResource(R.string.discard)
+        )
+    }
+
+    // E-ink fork: "did you mean AM?" before a PM alarm is saved.
+    state.ui.pmConfirmation?.let { pmConfirmation ->
+        PmConfirmDialog(
+            confirmation = pmConfirmation,
+            onChangeToAm = { onEvent(AddEditAlarmScreenUserEvent.PmConfirmChangeToAm) },
+            onKeep = { onEvent(AddEditAlarmScreenUserEvent.PmConfirmKeep) },
+            onDismissRequest = { onEvent(AddEditAlarmScreenUserEvent.PmConfirmDismiss) }
         )
     }
 

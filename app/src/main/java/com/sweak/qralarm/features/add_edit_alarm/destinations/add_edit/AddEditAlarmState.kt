@@ -36,7 +36,9 @@ data class AddEditAlarmUiState(
     val permissionsDialogState: PermissionsDialogState = PermissionsDialogState(),
     val isDeleteAlarmDialogVisible: Boolean = false,
     val isDiscardAlarmChangesDialogVisible: Boolean = false,
-    val isDownloadCodeDialogVisible: Boolean = false
+    val isDownloadCodeDialogVisible: Boolean = false,
+    // E-ink fork: set while the "did you mean AM?" dialog is open; nothing is saved meanwhile.
+    val pmConfirmation: com.sweak.qralarm.eink.alarm.PmConfirmation? = null
 ) {
     data class EditCodeNameDialogState(
         val isVisible: Boolean = false,
