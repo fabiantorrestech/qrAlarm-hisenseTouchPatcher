@@ -20,6 +20,7 @@ import com.sweak.qralarm.eink.shizuku.ShizukuGranter
 import rikka.shizuku.Shizuku
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -175,11 +176,16 @@ class EInkSetupViewModel @Inject constructor(
         hisenseRefreshJob = viewModelScope.launch {
             val autorunState = try {
                 shizukuGranter.hisenseAutorunState()
+            } catch (cancellation: CancellationException) {
+                throw cancellation
             } catch (_: Throwable) {
                 ShizukuGranter.AutorunState.Unknown
             }
             val whitelistState = try {
-                shizukuGranter.hisenseWhitelistState()
+                // Reads settings through the content resolver first: off the main thread.
+                withContext(Dispatchers.IO) { shizukuGranter.hisenseWhitelistState() }
+            } catch (cancellation: CancellationException) {
+                throw cancellation
             } catch (_: Throwable) {
                 ShizukuGranter.HisenseWhitelistState(null, null)
             }

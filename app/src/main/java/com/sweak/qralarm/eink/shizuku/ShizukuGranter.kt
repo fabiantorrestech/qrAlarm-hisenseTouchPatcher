@@ -476,9 +476,12 @@ class ShizukuGranter @Inject constructor(
             separator: Char
         ): String {
             val sep = separator.toString()
-            return "e=$entry; s=\$(settings get $namespace $key); " +
+            // A failed or empty read must never overwrite the list (it would drop the other
+            // apps). Only the literal "null" (key absent) starts a fresh list.
+            return "e=$entry; s=\$(settings get $namespace $key) || exit 1; " +
+                    "[ -n \"\$s\" ] || exit 1; " +
                     "case \"$sep\$s$sep\" in *\"$sep\$e$sep\"*) ;; *) " +
-                    "case \"\$s\" in null|\"\") n=\"\$e$sep\" ;; " +
+                    "case \"\$s\" in null) n=\"\$e$sep\" ;; " +
                     "*\"$sep\") n=\"\$s\$e$sep\" ;; " +
                     "*) n=\"\$s$sep\$e$sep\" ;; esac; " +
                     "settings put $namespace $key \"\$n\" ;; esac"
