@@ -1,6 +1,6 @@
 # Hardware test plan: phone + Touch Lite + home server
 
-For a Claude Code session running on the user's own computer, with both devices connected over adb. It picks up from the cloud session that built the sync work (branch `eink-touch-lite`).
+For a Claude Code session running on the user's own computer, with both devices connected over adb. It picks up from the cloud session that built the sync work (branch `main`).
 
 ## Context in one paragraph
 
@@ -12,8 +12,8 @@ For a Claude Code session running on the user's own computer, with both devices 
 ## Setup
 
 ```sh
-# APKs + server binaries: latest green "Build APK" run on eink-touch-lite
-gh run list --branch eink-touch-lite --limit 3
+# APKs + server binaries: latest green "Build APK" run on main
+gh run list --branch main --limit 3
 gh run download <run-id> -n QRAlarm-apks -D apks
 gh run download <run-id> -n qralarm-sync-server -D server-bin
 adb devices -l                      # note both serials

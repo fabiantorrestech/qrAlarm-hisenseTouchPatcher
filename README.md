@@ -6,7 +6,32 @@
 
 <h1 align="center"><b>QRAlarm</b></h1>
 
-> **This is the QRAlarm E-Ink fork for the Hisense Touch Lite** (no camera): it adds a printable code sheet, BLE beacon and headphone disarm, Shizuku grants and an alarm guard. See **[EINK_FORK.md](EINK_FORK.md)** for setup and building. Everything below is the upstream README.
+> ## About this fork
+>
+> This fork of QRAlarm has two builds, made from the same code by GitHub Actions:
+> - **`QRAlarm-EInk`** for the Hisense Touch Lite, which has no camera. Alarms are stopped with a printed code sheet, a BLE beacon or wired earbuds. It also has an e-ink theme.
+> - **`QRAlarm-Phone`** for a normal phone, with QR codes. It installs next to QRAlarm and QRAlarm Pro.
+>
+> Both builds have:
+> - Pro-style features: block volume down, keep ringer on, do not leave, power-off guard, alarms chain
+> - Shizuku one-tap grants and an alarm guard
+> - **phone <-> Touch sync**: stop or snooze an alarm on one device and the same ring stops or snoozes on the other. Alarm times and settings stay the same on both.
+>
+> ### Home sync server
+> [`server/`](server/README.md) is a tiny program for a PC, Mac or Raspberry Pi at home. With it, a stop on one device reaches the other in **under a second**.
+> - **Network:** it only needs your home network, no internet.
+> - **Security:** messages are signed with a key only your two devices have, so the server can't stop or change your alarms.
+> - **Watchdog:** if a device said an alarm would ring and it never reported ringing, the server beeps and shows a warning on its status page.
+> - **Without it:** if the server is off, the devices still sync over Bluetooth, and every alarm always rings on its own.
+>
+> Quick start:
+> 1. Download `qralarm-sync-server` from the latest green [Actions run](../../actions) and run the binary for your OS.
+> 2. Enter the address it prints (e.g. `http://192.168.1.20:8787`) in the app under **Menu → Device setup → Sync**.
+> 3. Pair the devices: create the code on the Touch and scan it with the phone's camera.
+>
+> More: [EINK_FORK.md](EINK_FORK.md) (setup and building), [server/README.md](server/README.md) (server options and autostart), [docs/HARDWARE_TEST_PLAN.md](docs/HARDWARE_TEST_PLAN.md) (device test checklist).
+>
+> Everything below is the upstream README.
 
 Say goodbye to oversleeping with QRAlarm! 🚀
 
