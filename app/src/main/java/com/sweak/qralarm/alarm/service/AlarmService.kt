@@ -5,6 +5,7 @@ import com.sweak.qralarm.sync.SyncCoordinator
 import com.sweak.qralarm.eink.ringing.EInkRingingGuard
 import com.sweak.qralarm.eink.diag.AlarmEventLog
 import com.sweak.qralarm.eink.diag.DiagText
+import com.sweak.qralarm.eink.missed.MissedAlarmNotifier
 import android.app.ForegroundServiceStartNotAllowedException
 import android.app.Service
 import android.content.Context
@@ -59,6 +60,9 @@ class AlarmService : Service() {
     lateinit var handsFreeDisarmRunner: HandsFreeDisarmRunner
     @Inject
     lateinit var syncCoordinator: SyncCoordinator
+    // E-ink fork: reports deliveries that came too late to ring:
+    @Inject
+    lateinit var missedAlarmNotifier: MissedAlarmNotifier
 
     private var ringingSession: RingingSession? = null
     private var foregroundAlarmId: Long? = null
@@ -113,6 +117,8 @@ class AlarmService : Service() {
         AlarmEventLog.log(this, "DELIVERY") { DiagText.delivery(alarmId, alarm, isSnoozeAlarm, verdict) }
 
         if (alarm == null || verdict !is AlarmDeliveryValidator.Verdict.Ring) {
+            // E-ink fork: a delivery that came too late is reported, not dropped silently:
+            if (alarm != null) missedAlarmNotifier.reportIfLate(alarm, isSnoozeAlarm)
             stopDeliveryEarly(alarmId = alarmId, isAlarmMissed = false)
             return
         }
