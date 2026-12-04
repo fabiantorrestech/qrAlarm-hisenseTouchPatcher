@@ -9,6 +9,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.provider.Settings
 import androidx.core.content.ContextCompat
 import com.sweak.qralarm.BuildConfig
 import com.sweak.qralarm.eink.accessibility.EInkAccessibilityService
@@ -43,7 +44,33 @@ class ShizukuGranter @Inject constructor(
         val isSuccess: Boolean get() = exitCode == 0
     }
 
+    /** Hisense "Self-running management": Allowed / Forbided to autorun. */
+    enum class AutorunState { Allowed, Forbidden, Unknown }
+
+    /** Whether this app is in Hisense's whitelists. null = couldn't be read. */
+    data class HisenseWhitelistState(
+        val isInFreezeWhitelist: Boolean?,
+        val isInMemoryCleanWhitelists: Boolean?
+    )
+
+    /** One of Hisense's comma or semicolon separated app lists in Android's settings. */
+    private enum class HisenseList(
+        val namespace: String,
+        val key: String,
+        val separator: Char,
+        val isEntryWithUserId: Boolean
+    ) {
+        // "org.oxycblt.auxio,com.arlosoft.macrodroid," (trailing comma)
+        Freeze("global", "freez_white_list_apps", ',', false),
+        // "iad1tya.echo.music-0;com.arlosoft.macrodroid-0;" (<package>-<userId>;)
+        MemoryClear("system", "memory_clear_white_list", ';', true),
+        MemoryClearAutoClean("system", "memory_clear_white_list_auto_clean", ';', true),
+        MemoryClearHighPower("system", "memory_clear_white_list_high_power", ';', true)
+    }
+
+    // Runtime id, so the .debug twin gets its own entries:
     private val packageName = context.packageName
+    private val userId = android.os.Process.myUid() / PER_USER_UID_RANGE
     private val mutex = Mutex()
     private var shellService: IShellService? = null
 
@@ -144,6 +171,97 @@ class ShizukuGranter @Inject constructor(
         if (sdk >= Build.VERSION_CODES.P) {
             add("cmd appops set $packageName RUN_ANY_IN_BACKGROUND allow")
             add("am set-standby-bucket $packageName active")
+        }
+        addAll(hisenseWhitelistCommands())
+    }
+
+    /**
+     * Hisense (Touch OS) only: adds this app to Hisense's own freeze and memory-clean whitelists,
+     * where it keeps the apps it trusts. Read-modify-write: keeps every other entry, never adds a
+     * duplicate and keeps each list's separator format.
+     */
+    fun hisenseWhitelistCommands(): List<String> {
+        if (!isHisenseDevice()) return emptyList()
+        return HisenseList.entries.map { list ->
+            addToListCommand(list.namespace, list.key, entryFor(list), list.separator)
+        }
+    }
+
+    private fun entryFor(list: HisenseList): String =
+        if (list.isEntryWithUserId) "$packageName-$userId" else packageName
+
+    /**
+     * Hisense only: whether Hisense lets this app auto-run, read from the `restricted=` field it
+     * adds to `dumpsys package`. Unknown when not Hisense, Shizuku isn't ready or nothing matched.
+     */
+    suspend fun hisenseAutorunState(): AutorunState {
+        if (!isHisenseDevice()) return AutorunState.Unknown
+        val isReady = try {
+            status() == Status.Ready
+        } catch (_: Throwable) {
+            false
+        }
+        if (!isReady) return AutorunState.Unknown
+
+        val result = runCommands(listOf("dumpsys package $packageName")).firstOrNull()
+        if (result == null || !result.isSuccess) return AutorunState.Unknown
+        return parseAutorunState(result.output, userId)
+    }
+
+    /** Hisense only: reads the whitelists directly, or through Shizuku if Android refuses. */
+    suspend fun hisenseWhitelistState(): HisenseWhitelistState {
+        if (!isHisenseDevice()) return HisenseWhitelistState(null, null)
+        val values = readHisenseListsLocally()
+            ?: readHisenseListsWithShizuku()
+            ?: return HisenseWhitelistState(null, null)
+
+        fun contains(list: HisenseList) =
+            listContains(values[list], entryFor(list), list.separator)
+
+        return HisenseWhitelistState(
+            isInFreezeWhitelist = contains(HisenseList.Freeze),
+            isInMemoryCleanWhitelists = HisenseList.entries
+                .filter { it != HisenseList.Freeze }
+                .all { contains(it) }
+        )
+    }
+
+    /** Null when Android won't show these settings to this app (hidden keys on Android 12+). */
+    private fun readHisenseListsLocally(): Map<HisenseList, String?>? = try {
+        val resolver = context.contentResolver
+        HisenseList.entries.associateWith { list ->
+            when (list.namespace) {
+                "global" -> Settings.Global.getString(resolver, list.key)
+                else -> Settings.System.getString(resolver, list.key)
+            }
+        }
+    } catch (_: Exception) {
+        null
+    }
+
+    private suspend fun readHisenseListsWithShizuku(): Map<HisenseList, String?>? {
+        val isReady = try {
+            status() == Status.Ready
+        } catch (_: Throwable) {
+            false
+        }
+        if (!isReady) return null
+
+        val lists = HisenseList.entries
+        val results = runCommands(lists.map { "settings get ${it.namespace} ${it.key}" })
+        if (results.size != lists.size || results.any { !it.isSuccess }) return null
+        return lists.zip(results).associate { (list, result) ->
+            list to result.output.trim().takeUnless { it == "null" }
+        }
+    }
+
+    /** True when a Hisense whitelist is readable and doesn't hold this app. */
+    private fun isHisenseWhitelistMissing(): Boolean {
+        if (!isHisenseDevice()) return false
+        // Can't read them: don't re-run the grants every time on a guess.
+        val values = readHisenseListsLocally() ?: return false
+        return HisenseList.entries.any { list ->
+            !listContains(values[list], entryFor(list), list.separator)
         }
     }
 
@@ -282,7 +400,8 @@ class ShizukuGranter @Inject constructor(
         val backgroundRestricted = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
                 activityManager.isBackgroundRestricted
 
-        return notificationsMissing || bluetoothMissing || batteryMissing || backgroundRestricted
+        return notificationsMissing || bluetoothMissing || batteryMissing ||
+                backgroundRestricted || isHisenseWhitelistMissing()
     }
 
     /** Re-applies the grants without any UI, only if Shizuku is already allowed. */
@@ -341,5 +460,46 @@ class ShizukuGranter @Inject constructor(
         private const val PERMISSION_TIMEOUT_MILLIS = 30_000L
         private const val BIND_TIMEOUT_MILLIS = 8_000L
         private const val COMMAND_TIMEOUT_MILLIS = 16_000L
+        private const val PER_USER_UID_RANGE = 100_000
+
+        fun isHisenseDevice(): Boolean = Build.MANUFACTURER.equals("Hisense", ignoreCase = true)
+
+        /**
+         * Shell one-liner that adds [entry] to a [separator]-terminated list setting, e.g.
+         * "a,b," -> "a,b,entry,". Keeps every existing entry and does nothing if it's already
+         * there. [entry] must be a package name (no quoting needed).
+         */
+        internal fun addToListCommand(
+            namespace: String,
+            key: String,
+            entry: String,
+            separator: Char
+        ): String {
+            val sep = separator.toString()
+            return "e=$entry; s=\$(settings get $namespace $key); " +
+                    "case \"$sep\$s$sep\" in *\"$sep\$e$sep\"*) ;; *) " +
+                    "case \"\$s\" in null|\"\") n=\"\$e$sep\" ;; " +
+                    "*\"$sep\") n=\"\$s\$e$sep\" ;; " +
+                    "*) n=\"\$s$sep\$e$sep\" ;; esac; " +
+                    "settings put $namespace $key \"\$n\" ;; esac"
+        }
+
+        internal fun listContains(value: String?, entry: String, separator: Char): Boolean =
+            value != null && value.split(separator).any { it.trim() == entry }
+
+        /** Reads `restricted=` from the `User <id>:` line of `dumpsys package <pkg>`. */
+        internal fun parseAutorunState(dumpsysOutput: String, userId: Int): AutorunState {
+            val userLine = dumpsysOutput.lineSequence()
+                .map { it.trim() }
+                .firstOrNull { it.startsWith("User $userId:") }
+                ?: return AutorunState.Unknown
+            val restricted = Regex("""(?:^|\s)restricted=(true|false)(?:\s|$)""")
+                .find(userLine)?.groupValues?.get(1)
+            return when (restricted) {
+                "false" -> AutorunState.Allowed
+                "true" -> AutorunState.Forbidden
+                else -> AutorunState.Unknown
+            }
+        }
     }
 }
