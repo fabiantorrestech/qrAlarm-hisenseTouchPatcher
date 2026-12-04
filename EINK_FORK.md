@@ -93,6 +93,7 @@ The server's status page shows both devices and the next rings. It beeps if a de
       The screen shows each step as it runs and "Result: X of Y succeeded". If it fails, tap **Copy diagnostics** and send the text with your bug report.
    2. Optionally tap **Turn off system animations (e-ink)**.
    3. Leave **Alarm guard** on.
+   4. On Hisense Touch OS, swiping QRAlarm away in Recents force-stops it and deletes all its alarms until you open the app again — even with Auto-run allowed and the whitelists set. Don't swipe it away.
 7. Set a test alarm 2 minutes out, lock the screen and check that it rings and stops with each method.
 
 ### Without Shizuku (adb from a computer)
@@ -116,9 +117,9 @@ Hisense (Touch OS) only: add the app to Hisense's own whitelists. Each line read
 
 ```sh
 # Freeze whitelist: "pkg1,pkg2," (comma after each entry)
-adb shell 'e=com.sweak.qralarm.eink; s=$(settings get global freez_white_list_apps); case ",$s," in *",$e,"*) ;; *) case "$s" in null|"") n="$e," ;; *",") n="$s$e," ;; *) n="$s,$e," ;; esac; settings put global freez_white_list_apps "$n" ;; esac'
+adb shell 'e=com.sweak.qralarm.eink; s=$(settings get global freez_white_list_apps) || exit 1; [ -n "$s" ] || exit 1; case ",$s," in *",$e,"*) ;; *) case "$s" in null) n="$e," ;; *",") n="$s$e," ;; *) n="$s,$e," ;; esac; settings put global freez_white_list_apps "$n" ;; esac'
 # Memory-clean whitelists: "pkg1-0;pkg2-0;" (<package>-<user id>;)
-adb shell 'e=com.sweak.qralarm.eink-0; for k in memory_clear_white_list memory_clear_white_list_auto_clean memory_clear_white_list_high_power; do s=$(settings get system $k); case ";$s;" in *";$e;"*) ;; *) case "$s" in null|"") n="$e;" ;; *";") n="$s$e;" ;; *) n="$s;$e;" ;; esac; settings put system $k "$n" ;; esac; done'
+adb shell 'e=com.sweak.qralarm.eink-0; for k in memory_clear_white_list memory_clear_white_list_auto_clean memory_clear_white_list_high_power; do s=$(settings get system $k) || continue; [ -n "$s" ] || continue; case ";$s;" in *";$e;"*) ;; *) case "$s" in null) n="$e;" ;; *";") n="$s$e;" ;; *) n="$s;$e;" ;; esac; settings put system $k "$n" ;; esac; done'
 ```
 
 Hisense Auto-run can't be changed from a shell. Open Hisense's "Self-running management" screen (or `adb shell am start -n com.hmct.mobilesafe.tools.autorun/.AutoRunMainActivity`), find QRAlarm and switch it to "Allowed to autorun". Without it, Hisense won't restart the app after killing it.
