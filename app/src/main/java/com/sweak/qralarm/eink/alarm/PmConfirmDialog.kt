@@ -26,7 +26,6 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.sweak.qralarm.core.designsystem.theme.isQRAlarmTheme
 import com.sweak.qralarm.core.designsystem.theme.space
-import com.sweak.qralarm.core.ui.getTimeString
 import kotlinx.coroutines.delay
 
 /** Seconds both buttons stay disabled, so a reflex tap cannot confirm the wrong time. */
@@ -56,8 +55,8 @@ fun PmConfirmDialog(
     onDismissRequest: () -> Unit
 ) {
     val is24HourFormat = DateFormat.is24HourFormat(LocalContext.current)
-    val pmTime = getTimeString(confirmation.hourOfDay, confirmation.minute, is24HourFormat)
-    val amTime = getTimeString(confirmation.amHourOfDay, confirmation.minute, is24HourFormat)
+    val pmTime = formatClockTime(confirmation.hourOfDay, confirmation.minute, is24HourFormat)
+    val amTime = formatClockTime(confirmation.amHourOfDay, confirmation.minute, is24HourFormat)
     val label = timeOfDayLabel(confirmation.hourOfDay)
     val title = if (confirmation.hourOfDay in 12..17) "Ring in the afternoon?" else "Ring at night?"
 

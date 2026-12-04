@@ -64,11 +64,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.sweak.qralarm.R
 import com.sweak.qralarm.core.designsystem.component.QRAlarmDialog
-import com.sweak.qralarm.eink.alarm.PmConfirmDialog
-import com.sweak.qralarm.eink.alarm.TimeOfDayText
 import com.sweak.qralarm.core.designsystem.icon.QRAlarmIcons
 import com.sweak.qralarm.core.designsystem.theme.BlueZodiac
 import com.sweak.qralarm.core.designsystem.theme.Jacarta
@@ -87,6 +86,12 @@ import com.sweak.qralarm.core.ui.compose_util.rememberAlarmPermissionsRequester
 import com.sweak.qralarm.core.ui.model.AlarmPermission
 import com.sweak.qralarm.core.ui.model.AlarmRepeatingScheduleWrapper.AlarmRepeatingMode.ONLY_ONCE
 import com.sweak.qralarm.core.ui.toBidiIsolated
+import com.sweak.qralarm.eink.LocalDeviceHasCamera
+import com.sweak.qralarm.eink.alarm.DismissMethodSection
+import com.sweak.qralarm.eink.alarm.EInkAlarmEditorViewModel
+import com.sweak.qralarm.eink.alarm.EInkDisarmMethodsSection
+import com.sweak.qralarm.eink.alarm.PmConfirmDialog
+import com.sweak.qralarm.eink.alarm.TimeOfDayText
 import com.sweak.qralarm.features.add_edit_alarm.components.ChoiceSetting
 import com.sweak.qralarm.features.add_edit_alarm.components.SimpleSetting
 import com.sweak.qralarm.features.add_edit_alarm.destinations.add_edit.components.AlarmDatePickerDialog
@@ -100,11 +105,6 @@ import com.sweak.qralarm.features.add_edit_alarm.destinations.add_edit.component
 import com.sweak.qralarm.features.add_edit_alarm.destinations.add_edit.components.QRAlarmTimePicker
 import com.sweak.qralarm.features.add_edit_alarm.model.AlarmDraft
 import com.sweak.qralarm.features.alarm.components.TimeTickReceiver
-import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
-import com.sweak.qralarm.eink.LocalDeviceHasCamera
-import com.sweak.qralarm.eink.alarm.DismissMethodSection
-import com.sweak.qralarm.eink.alarm.EInkAlarmEditorViewModel
-import com.sweak.qralarm.eink.alarm.EInkDisarmMethodsSection
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch

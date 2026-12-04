@@ -15,8 +15,7 @@ import com.sweak.qralarm.core.ui.model.AlarmRepeatingScheduleWrapper.AlarmRepeat
 import com.sweak.qralarm.core.ui.model.Code
 import com.sweak.qralarm.core.ui.model.PermissionsDialogState
 import com.sweak.qralarm.core.ui.permissions.RequiredPermissionsGate
-import com.sweak.qralarm.eink.alarm.PmConfirmation
-import com.sweak.qralarm.eink.alarm.needsPmConfirmation
+import com.sweak.qralarm.eink.alarm.pmConfirmationFor
 import com.sweak.qralarm.features.add_edit_alarm.AlarmDraftHandle
 import com.sweak.qralarm.features.add_edit_alarm.model.AlarmDraft
 import com.sweak.qralarm.features.add_edit_alarm.util.AlarmDraftMapper
@@ -563,13 +562,6 @@ class AddEditAlarmViewModel @AssistedInject constructor(
             is AddEditAlarmScreenUserEvent.AlarmsChainSettingsClicked,
             is AddEditAlarmScreenUserEvent.DownloadCode -> Unit
         }
-    }
-
-    // E-ink fork: the PM time to ask about, or null when the draft's time needs no confirmation.
-    private fun pmConfirmationFor(draft: AlarmDraft): PmConfirmation? {
-        val hourOfDay = draft.alarmHourOfDay ?: return null
-        val minute = draft.alarmMinute ?: return null
-        return if (needsPmConfirmation(hourOfDay)) PmConfirmation(hourOfDay, minute) else null
     }
 
     // E-ink fork: same draft update as AlarmTimeChanged, without the spinner debounce.

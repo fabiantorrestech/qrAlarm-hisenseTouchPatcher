@@ -5,6 +5,7 @@ import com.sweak.qralarm.core.domain.alarm.AVAILABLE_SNOOZE_NUMBERS
 import com.sweak.qralarm.core.domain.alarm.Alarm.Ringtone
 import com.sweak.qralarm.core.ui.model.Code
 import com.sweak.qralarm.core.ui.model.PermissionsDialogState
+import com.sweak.qralarm.eink.alarm.PmConfirmation
 import com.sweak.qralarm.features.add_edit_alarm.model.AlarmDraft
 
 data class AddEditAlarmState(
@@ -38,7 +39,7 @@ data class AddEditAlarmUiState(
     val isDiscardAlarmChangesDialogVisible: Boolean = false,
     val isDownloadCodeDialogVisible: Boolean = false,
     // E-ink fork: set while the "did you mean AM?" dialog is open; nothing is saved meanwhile.
-    val pmConfirmation: com.sweak.qralarm.eink.alarm.PmConfirmation? = null
+    val pmConfirmation: PmConfirmation? = null
 ) {
     data class EditCodeNameDialogState(
         val isVisible: Boolean = false,

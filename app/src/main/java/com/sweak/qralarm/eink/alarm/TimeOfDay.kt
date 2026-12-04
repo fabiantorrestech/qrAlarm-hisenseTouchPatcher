@@ -1,5 +1,10 @@
 package com.sweak.qralarm.eink.alarm
 
+import com.sweak.qralarm.features.add_edit_alarm.model.AlarmDraft
+import java.time.ZonedDateTime
+import java.time.format.DateTimeFormatter
+import java.time.format.DecimalStyle
+
 /**
  * E-ink fork: AM/PM guard for the alarm editor. An alarm set to 9:02 PM when 9:02 AM was meant
  * does not ring in the morning, so the editor names the part of the day under the time and asks
@@ -23,4 +28,20 @@ data class PmConfirmation(
 ) {
     val amHourOfDay: Int
         get() = hourOfDay - 12
+}
+
+/** The PM time to ask about, or null when the draft's time needs no confirmation. */
+fun pmConfirmationFor(draft: AlarmDraft): PmConfirmation? {
+    val hourOfDay = draft.alarmHourOfDay ?: return null
+    val minute = draft.alarmMinute ?: return null
+    return if (needsPmConfirmation(hourOfDay)) PmConfirmation(hourOfDay, minute) else null
+}
+
+/** Like upstream's time text, but 12-hour times have no leading zero: "9:02 PM", not "09:02 PM". */
+fun formatClockTime(hourOfDay: Int, minute: Int, is24HourFormat: Boolean): String {
+    val pattern = if (is24HourFormat) "HH:mm" else "h:mm a"
+    return ZonedDateTime.now()
+        .withHour(hourOfDay)
+        .withMinute(minute)
+        .format(DateTimeFormatter.ofPattern(pattern).withDecimalStyle(DecimalStyle.ofDefaultLocale()))
 }
