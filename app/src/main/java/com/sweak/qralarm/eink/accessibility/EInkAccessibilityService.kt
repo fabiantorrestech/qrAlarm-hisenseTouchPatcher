@@ -13,6 +13,7 @@ import android.hardware.display.DisplayManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
 import android.util.DisplayMetrics
@@ -20,9 +21,16 @@ import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import com.sweak.qralarm.alarm.activity.AlarmActivity
+import com.sweak.qralarm.eink.EInkFork
 import com.sweak.qralarm.eink.diag.AlarmEventLog
 import com.sweak.qralarm.eink.ringing.EInkRingingGuard
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 /**
@@ -30,6 +38,10 @@ import javax.inject.Inject
  * alarm's options:
  * - Power-off guard: closes the power menu as soon as it opens.
  * - Do not leave alarm: brings the alarm screen back when another app comes to the front.
+ * - Ring start (every alarm on the e-ink build, Do not leave alarms on the phone build): with the
+ *   screen on, Android shows only a heads-up notification instead of the alarm screen; if the
+ *   alarm screen isn't in front [RING_START_CHECK_DELAY_MILLIS] after the ring started, it's
+ *   brought forward ([onRingStarted]).
  * Accessibility services may start activities from the background, which plain apps can't.
  *
  * Both run as one short sequence on the main thread:
@@ -60,6 +72,8 @@ class EInkAccessibilityService : AccessibilityService() {
     private val guardStep = Runnable { runGuardStep() }
     private val powerMenuTap = Runnable { tryTapPowerMenu() }
     private val alarmScreenTracker = AlarmScreenTracker()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var ringStartsJob: Job? = null
 
     /** The running close-and-bring-back sequence, or null. Main thread only. */
     private var sequence: GuardSequence? = null
@@ -89,7 +103,19 @@ class EInkAccessibilityService : AccessibilityService() {
         application.registerActivityLifecycleCallbacks(alarmScreenTracker)
     }
 
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        ringStartsJob?.cancel()
+        ringStartsJob = scope.launch {
+            ringingGuard.ringStarts.collect { ringing -> onRingStarted(ringing) }
+        }
+        // ringStarts has no replay: a ring that began before the service connected (e.g. the
+        // alarm restarted a killed process) gets the same check now.
+        ringingGuard.ringingAlarm.value?.let { onRingStarted(it) }
+    }
+
     override fun onDestroy() {
+        scope.cancel()
         handler.removeCallbacks(guardStep)
         handler.removeCallbacks(powerMenuTap)
         sequence = null
@@ -121,6 +147,34 @@ class EInkAccessibilityService : AccessibilityService() {
     }
 
     override fun onInterrupt() = Unit
+
+    /**
+     * A ring started (first ring, snooze or chain re-ring). With the screen off the full-screen
+     * notification shows the alarm screen; with it on Android may show only a heads-up, and no
+     * window event follows to trigger Do not leave. So the bring-back check runs once after
+     * [RING_START_CHECK_DELAY_MILLIS], with the usual attempt cap; it stops as soon as the alarm
+     * stops ringing.
+     */
+    private fun onRingStarted(ringing: EInkRingingGuard.RingingAlarm) {
+        if (!EInkFork.IS_EINK_DEVICE && !ringing.options.isDoNotLeaveEnabled) return
+        val isScreenOn = try {
+            getSystemService(PowerManager::class.java)?.isInteractive == true
+        } catch (_: Exception) {
+            false
+        }
+        if (!isScreenOn) return
+
+        val current = sequence
+        if (current != null && current.alarmId == ringing.alarmId) {
+            // A sequence for this alarm is already running: it ends with the same check.
+            current.bringBackAttemptsLeft = MAX_BRING_BACK_ATTEMPTS
+            return
+        }
+        handler.removeCallbacks(guardStep)
+        handler.removeCallbacks(powerMenuTap)
+        sequence = GuardSequence(ringing.alarmId).apply { reason = REASON_RING_START }
+        handler.postDelayed(guardStep, RING_START_CHECK_DELAY_MILLIS)
+    }
 
     private fun onPowerMenuOpened(alarmId: Long, event: AccessibilityEvent, eventPackage: String) {
         val current = sequence?.takeIf { it.alarmId == alarmId } ?: GuardSequence(alarmId)
@@ -509,6 +563,9 @@ class EInkAccessibilityService : AccessibilityService() {
         private const val SYSTEM_UI_PACKAGE = "com.android.systemui"
         private const val REASON_POWER_MENU = "power_menu"
         private const val REASON_LEFT_APP = "left_app"
+        private const val REASON_RING_START = "ring_start"
+        /** Time for the full-screen intent to show the alarm screen by itself. */
+        private const val RING_START_CHECK_DELAY_MILLIS = 1_500L
 
         private const val MENU_PRESENT = "present"
         private const val MENU_GONE = "gone"
