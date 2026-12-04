@@ -12,10 +12,11 @@ import androidx.compose.ui.tooling.preview.Preview
 import com.sweak.qralarm.R
 import com.sweak.qralarm.core.designsystem.theme.QRAlarmTheme
 import com.sweak.qralarm.core.designsystem.theme.space
+import com.sweak.qralarm.eink.onboarding.EInkOnboarding
 
 @Composable
 fun SoundsFamiliarCard(modifier: Modifier = Modifier) {
-    Card(modifier = modifier) {
+    Card(modifier = modifier, border = EInkOnboarding.cardBorder()) { // E-ink fork: outline
         Column(modifier = Modifier.padding(MaterialTheme.space.medium)) {
             Text(
                 text = stringResource(R.string.sounds_familiar),

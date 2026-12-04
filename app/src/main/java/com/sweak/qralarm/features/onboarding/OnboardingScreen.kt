@@ -34,6 +34,7 @@ import com.sweak.qralarm.core.designsystem.theme.BlueZodiac
 import com.sweak.qralarm.core.designsystem.theme.Jacarta
 import com.sweak.qralarm.core.designsystem.theme.QRAlarmTheme
 import com.sweak.qralarm.core.designsystem.theme.space
+import com.sweak.qralarm.eink.onboarding.EInkOnboarding
 import com.sweak.qralarm.features.onboarding.how_it_works.HowItWorksPage
 import com.sweak.qralarm.features.onboarding.oversleeping_problem.OversleepingProblemPage
 import com.sweak.qralarm.features.onboarding.permissions.PermissionsPage
@@ -59,7 +60,8 @@ fun OnboardingScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier
                 .fillMaxSize()
-                .background(brush = Brush.verticalGradient(listOf(Jacarta, BlueZodiac)))
+                // E-ink fork: plain white page on e-ink; the gradient elsewhere.
+                .then(EInkOnboarding.pageBackground(Brush.verticalGradient(listOf(Jacarta, BlueZodiac))))
                 .padding(paddingValues = paddingValues)
         ) {
             val pagerState = rememberPagerState(pageCount = { OnboardingPage.entries.size })
