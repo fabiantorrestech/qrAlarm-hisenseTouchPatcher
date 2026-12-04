@@ -1,7 +1,6 @@
 package com.sweak.qralarm.features.onboarding.how_it_works.components
 
 import androidx.annotation.StringRes
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -18,13 +17,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.tooling.preview.Preview
 import com.sweak.qralarm.R
 import com.sweak.qralarm.core.designsystem.theme.BlueZodiac
 import com.sweak.qralarm.core.designsystem.theme.ButterflyBush
 import com.sweak.qralarm.core.designsystem.theme.QRAlarmTheme
 import com.sweak.qralarm.core.designsystem.theme.space
+import com.sweak.qralarm.eink.onboarding.EInkOnboarding
 
 @Composable
 fun StepsCard(modifier: Modifier = Modifier) {
@@ -32,7 +31,8 @@ fun StepsCard(modifier: Modifier = Modifier) {
         modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(MaterialTheme.space.smallMedium))
-            .background(ButterflyBush)
+            // E-ink fork: outlined white card on e-ink.
+            .then(EInkOnboarding.filledBackground(ButterflyBush, RoundedCornerShape(MaterialTheme.space.smallMedium)))
             .padding(MaterialTheme.space.medium)
     ) {
         HowItWorksStep(
@@ -73,7 +73,7 @@ private fun HowItWorksStep(
             modifier = Modifier
                 .size(MaterialTheme.space.large)
                 .clip(CircleShape)
-                .background(BlueZodiac)
+                .then(EInkOnboarding.filledBackground(BlueZodiac, CircleShape)) // E-ink fork
         ) {
             Text(
                 text = "$number",
@@ -82,11 +82,11 @@ private fun HowItWorksStep(
         }
         Column(modifier = Modifier.padding(start = MaterialTheme.space.smallMedium)) {
             Text(
-                text = stringResource(titleRes),
+                text = EInkOnboarding.text(titleRes), // E-ink fork: no-camera copy
                 style = MaterialTheme.typography.titleMedium
             )
             Text(
-                text = stringResource(descRes),
+                text = EInkOnboarding.text(descRes), // E-ink fork: no-camera copy
                 style = MaterialTheme.typography.bodyMedium
             )
         }

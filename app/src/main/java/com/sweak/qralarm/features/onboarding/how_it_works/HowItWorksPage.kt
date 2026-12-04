@@ -15,6 +15,7 @@ import com.sweak.qralarm.R
 import com.sweak.qralarm.core.designsystem.theme.Gold
 import com.sweak.qralarm.core.designsystem.theme.QRAlarmTheme
 import com.sweak.qralarm.core.designsystem.theme.space
+import com.sweak.qralarm.eink.onboarding.EInkOnboarding
 import com.sweak.qralarm.features.onboarding.how_it_works.components.StepsCard
 
 @Composable
@@ -37,12 +38,12 @@ fun HowItWorksPage(modifier: Modifier = Modifier) {
         Text(
             text = stringResource(R.string.its_further_away),
             style = MaterialTheme.typography.displaySmall,
-            color = Gold,
+            color = EInkOnboarding.accentColor(Gold), // E-ink fork: black on e-ink
             modifier = Modifier.padding(bottom = MaterialTheme.space.mediumLarge)
         )
 
         Text(
-            text = stringResource(R.string.how_it_works_subtitle),
+            text = EInkOnboarding.text(R.string.how_it_works_subtitle), // E-ink fork: no-camera copy
             style = MaterialTheme.typography.bodyLarge,
             modifier = Modifier.padding(bottom = MaterialTheme.space.mediumLarge)
         )

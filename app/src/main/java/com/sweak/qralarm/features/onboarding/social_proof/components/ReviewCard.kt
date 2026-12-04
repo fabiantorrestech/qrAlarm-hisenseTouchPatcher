@@ -27,6 +27,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import com.sweak.qralarm.R
 import com.sweak.qralarm.core.designsystem.theme.QRAlarmTheme
 import com.sweak.qralarm.core.designsystem.theme.space
+import com.sweak.qralarm.eink.onboarding.EInkOnboarding
 
 @Composable
 fun ReviewCard(
@@ -37,7 +38,7 @@ fun ReviewCard(
 ) {
     val author = stringResource(authorResourceId)
 
-    Card(modifier = modifier) {
+    Card(modifier = modifier, border = EInkOnboarding.cardBorder()) { // E-ink fork: outline
         Column(modifier = Modifier.padding(MaterialTheme.space.medium)) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -48,10 +49,12 @@ fun ReviewCard(
                 Image(
                     painter = painterResource(R.drawable.img_five_stars),
                     contentDescription =
-                        stringResource(R.string.content_description_five_stars_image)
+                        stringResource(R.string.content_description_five_stars_image),
+                    colorFilter = EInkOnboarding.imageTint() // E-ink fork: black stars on e-ink
                 )
                 Spacer(modifier = Modifier.weight(1f))
-                CircularProgressIndicator(
+                // E-ink fork: no countdown ring on e-ink, where the carousel doesn't advance.
+                if (EInkOnboarding.autoAdvanceReviews) CircularProgressIndicator(
                     progress = { 1f - progress },
                     color = LocalContentColor.current,
                     trackColor = LocalContentColor.current.copy(alpha = 0.25f),

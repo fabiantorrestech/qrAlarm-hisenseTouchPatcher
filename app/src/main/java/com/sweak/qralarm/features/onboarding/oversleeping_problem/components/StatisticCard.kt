@@ -23,6 +23,7 @@ import com.sweak.qralarm.R
 import com.sweak.qralarm.core.designsystem.theme.Gold
 import com.sweak.qralarm.core.designsystem.theme.QRAlarmTheme
 import com.sweak.qralarm.core.designsystem.theme.space
+import com.sweak.qralarm.eink.onboarding.EInkOnboarding
 
 @Composable
 fun StatisticCard(
@@ -43,7 +44,7 @@ fun StatisticCard(
         }
     }
 
-    Card(modifier = modifier) {
+    Card(modifier = modifier, border = EInkOnboarding.cardBorder()) { // E-ink fork: outline
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             modifier = Modifier
@@ -56,7 +57,7 @@ fun StatisticCard(
             Text(
                 text = "${animatedPercent.value.toInt()}%",
                 style = MaterialTheme.typography.displayLarge.copy(fontSize = 64.sp),
-                color = Gold,
+                color = EInkOnboarding.accentColor(Gold), // E-ink fork: black on e-ink
                 modifier = Modifier.padding(bottom = MaterialTheme.space.small)
             )
             Text(

@@ -44,6 +44,7 @@ import com.sweak.qralarm.core.ui.compose_util.OnResume
 import com.sweak.qralarm.features.onboarding.permissions.components.PermissionCard
 import com.sweak.qralarm.features.onboarding.permissions.util.PermissionsPagePermissionKey
 import com.sweak.qralarm.eink.LocalDeviceHasCamera
+import com.sweak.qralarm.eink.onboarding.EInkOnboarding
 
 @OptIn(ExperimentalPermissionsApi::class)
 @SuppressLint("BatteryLife")
@@ -215,7 +216,7 @@ private fun PermissionsPageContent(
             modifier = Modifier.padding(bottom = MaterialTheme.space.mediumLarge)
         )
 
-        Card(modifier = Modifier.fillMaxWidth()) {
+        Card(modifier = Modifier.fillMaxWidth(), border = EInkOnboarding.cardBorder()) { // E-ink fork: outline
             if (LocalDeviceHasCamera.current) {
                 PermissionCard(
                     icon = QRAlarmIcons.Camera,
