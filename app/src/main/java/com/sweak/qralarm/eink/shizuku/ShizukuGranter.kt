@@ -128,6 +128,8 @@ class ShizukuGranter @Inject constructor(
         }
         if (sdk >= Build.VERSION_CODES.S) {
             add("pm grant $packageName ${Manifest.permission.BLUETOOTH_SCAN}")
+            // Phone <-> Touch sync over Bluetooth:
+            add("pm grant $packageName ${Manifest.permission.BLUETOOTH_ADVERTISE}")
         }
         add("pm grant $packageName ${Manifest.permission.ACCESS_COARSE_LOCATION}")
         add("pm grant $packageName ${Manifest.permission.ACCESS_FINE_LOCATION}")

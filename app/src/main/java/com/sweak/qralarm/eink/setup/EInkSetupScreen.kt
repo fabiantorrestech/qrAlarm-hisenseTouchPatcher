@@ -46,6 +46,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.sweak.qralarm.core.designsystem.icon.QRAlarmIcons
 import com.sweak.qralarm.core.ui.compose_util.OnResume
 import com.sweak.qralarm.eink.shizuku.ShizukuGranter
+import com.sweak.qralarm.sync.SyncSetupSection
 
 @SuppressLint("BatteryLife")
 @OptIn(ExperimentalMaterial3Api::class)
@@ -87,7 +88,7 @@ fun EInkSetupScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("E-ink device setup", style = MaterialTheme.typography.titleLarge) },
+                title = { Text(if (com.sweak.qralarm.eink.EInkFork.IS_EINK_DEVICE) "E-ink device setup" else "Device setup", style = MaterialTheme.typography.titleLarge) },
                 navigationIcon = {
                     IconButton(onClick = onBackClicked) {
                         Icon(imageVector = QRAlarmIcons.BackArrow, contentDescription = "Back")
@@ -104,6 +105,9 @@ fun EInkSetupScreen(
                 .verticalScroll(rememberScrollState())
                 .padding(16.dp)
         ) {
+            // ---------------- Phone <-> Touch sync ----------------
+            SyncSetupSection()
+
             // ---------------- Code sheet ----------------
             SetupCard(title = "1. Printed code sheet") {
                 Text(

@@ -31,6 +31,41 @@ The fork also adds:
 - **E-ink theme:** pure black on white. Animations, ripples and screen transitions inside the app are off without Shizuku. For the rest of the system, set the 3 animation scales in Developer options to Off (or use the Shizuku button).
 - **Separate app id** (`com.sweak.qralarm.eink`), so it can be installed alongside upstream QRAlarm.
 
+## Two builds: Touch Lite and phone
+
+CI builds two APKs from the same code. Each has its own app id, so both install next to upstream QRAlarm and QRAlarm Pro.
+
+| APK | App id | For |
+|---|---|---|
+| `QRAlarm-EInk-*.apk` | `com.sweak.qralarm.eink` | Hisense Touch Lite: no camera, e-ink theme, code sheet / beacon / earbuds |
+| `QRAlarm-Phone-*.apk` | `com.sweak.qralarm.sync` | Your phone: QR codes with the camera, normal themes |
+
+Both builds have the Pro-style features, the alarm guard, and phone <-> Touch sync.
+
+To move alarms over from QRAlarm Pro, use **Menu → Backup** in Pro to export, then import that file in the phone build. Pro's closed-source code can't take part in sync, so keep your alarms in this app.
+
+## Phone <-> Touch sync
+
+Stop or snooze an alarm on one device and the same ring stops or snoozes on the other. Alarm times, days and settings are shared too. Ringtone, volume, QR codes and the beacon / earbud ticks stay per device.
+
+| Path | Speed | Needs |
+|---|---|---|
+| Home server (`server/`, any PC or Raspberry Pi) | under 1 s | Both devices on the home Wi-Fi. No internet needed |
+| Bluetooth LE | 1–5 s | Devices within Bluetooth range. No network at all |
+
+Safety rules:
+- A sync message can only **stop or snooze a ring that is already happening** for the same linked alarm, started within 3 minutes. It can never prevent, delay or skip a ring.
+- If sync fails, both alarms simply ring.
+- Messages are signed (HMAC-SHA256) with a key from pairing, so the server and other Bluetooth devices can't forge them.
+
+Set up:
+1. Optional: run the home server (see `server/README.md`) and note its address.
+2. On the Touch Lite, open **Menu → Device setup → Sync**. Enter the server address and tap **Create pairing code**.
+3. On the phone, scan the QR code with the camera app. It opens the app and pairs. Then enter the server address there too and tap **Save & test**.
+4. On both devices, tap **Allow Bluetooth for sync**.
+
+The server's status page shows both devices and the next rings. It beeps if a device misses one.
+
 ## First-time setup
 
 1. Install the APK, either from GitHub Actions artifacts or Releases.
@@ -119,8 +154,10 @@ To build locally, create `keystore.properties` (`storeFile`, `storePassword`, `k
 | Power-off guard and do-not-leave | `app/src/main/java/com/sweak/qralarm/eink/accessibility/` |
 | Alarms chain | `app/src/main/java/com/sweak/qralarm/eink/chain/` |
 | App-wide animation switch-off | `app/src/main/java/com/sweak/qralarm/eink/ui/EInkMotion.kt` |
+| Phone <-> Touch sync (protocol, BLE, server client, setup card) | `app/src/main/java/com/sweak/qralarm/sync/` |
+| Home sync server (Go) | `server/` |
 
-Upstream files were changed as little as possible: `EInkFork.USES_CAMERA = false` gates the camera paths, so upstream updates should still merge cleanly.
+Upstream files were changed as little as possible: `EInkFork.USES_CAMERA` (per build) gates the camera paths, so upstream updates should still merge cleanly.
 
 ## License
 

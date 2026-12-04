@@ -1,6 +1,7 @@
 package com.sweak.qralarm.alarm.service
 
 import com.sweak.qralarm.eink.disarm.HandsFreeDisarmRunner
+import com.sweak.qralarm.sync.SyncCoordinator
 import com.sweak.qralarm.eink.ringing.EInkRingingGuard
 import android.app.ForegroundServiceStartNotAllowedException
 import android.app.Service
@@ -54,6 +55,8 @@ class AlarmService : Service() {
     lateinit var eInkRingingGuard: EInkRingingGuard
     @Inject
     lateinit var handsFreeDisarmRunner: HandsFreeDisarmRunner
+    @Inject
+    lateinit var syncCoordinator: SyncCoordinator
 
     private var ringingSession: RingingSession? = null
     private var foregroundAlarmId: Long? = null
@@ -139,6 +142,7 @@ class AlarmService : Service() {
         pendingDeliveryCount--
 
         handsFreeDisarmRunner.stop()
+        syncCoordinator.onRingStopped()
         eInkRingingGuard.stop()
         ringingSession?.stop()
 
@@ -154,10 +158,13 @@ class AlarmService : Service() {
         eInkRingingGuard.start(session.alarm)
         // E-ink fork: beacon / earbuds listen here, independent of which screen is open:
         handsFreeDisarmRunner.start(session.alarm)
+        // Phone <-> Touch sync: listen for this ring being stopped on the other device:
+        syncCoordinator.onRingStarted(session.alarm)
     }
 
     private fun stopRinging() {
         handsFreeDisarmRunner.stop()
+        syncCoordinator.onRingStopped()
         eInkRingingGuard.stop()
         ringingSession?.stop()
         ringingSession = null
@@ -202,6 +209,7 @@ class AlarmService : Service() {
 
     override fun onDestroy() {
         handsFreeDisarmRunner.stop()
+        syncCoordinator.onRingStopped()
         eInkRingingGuard.stop()
         ringingSession?.stop()
         ringingSession = null

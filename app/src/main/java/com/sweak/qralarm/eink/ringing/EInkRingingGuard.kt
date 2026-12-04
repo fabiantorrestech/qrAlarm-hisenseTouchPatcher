@@ -11,7 +11,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
@@ -38,6 +41,17 @@ class EInkRingingGuard @Inject constructor(
 
     private val _ringingAlarm = MutableStateFlow<RingingAlarm?>(null)
     val ringingAlarm: StateFlow<RingingAlarm?> = _ringingAlarm.asStateFlow()
+
+    private val _externalStops = MutableSharedFlow<Long>(extraBufferCapacity = 8)
+    /**
+     * Ids of alarms that were stopped without the alarm screen: hands-free or from the other
+     * device. An open alarm screen for that alarm closes itself.
+     */
+    val externalStops: SharedFlow<Long> = _externalStops.asSharedFlow()
+
+    fun signalExternalStop(alarmId: Long) {
+        _externalStops.tryEmit(alarmId)
+    }
 
     private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
     private var enforceJob: Job? = null

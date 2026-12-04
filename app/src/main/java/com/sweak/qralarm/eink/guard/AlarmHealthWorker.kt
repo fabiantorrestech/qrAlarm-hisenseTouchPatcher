@@ -7,6 +7,7 @@ import com.sweak.qralarm.core.domain.alarm.AlarmsRepository
 import com.sweak.qralarm.eink.accessibility.EInkAccessibilityService
 import com.sweak.qralarm.eink.settings.EInkSettingsRepository
 import com.sweak.qralarm.eink.shizuku.ShizukuGranter
+import com.sweak.qralarm.sync.SyncCoordinator
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
@@ -30,6 +31,7 @@ class AlarmHealthWorker(
         fun shizukuGranter(): ShizukuGranter
         fun eInkSettingsRepository(): EInkSettingsRepository
         fun alarmsRepository(): AlarmsRepository
+        fun syncCoordinator(): SyncCoordinator
     }
 
     // Worker.doWork runs on WorkManager's background executor, so blocking here is fine.
@@ -61,6 +63,12 @@ class AlarmHealthWorker(
                 }
             } catch (_: Throwable) {
             }
+        }
+
+        // Phone <-> Touch sync: settings changes and the missed-alarm watchdog's schedule.
+        try {
+            dependencies.syncCoordinator().periodicSync()
+        } catch (_: Throwable) {
         }
 
         if (dependencies.alarmGuard().shouldRunFlow().first()) {

@@ -1,0 +1,662 @@
+package com.sweak.qralarm.sync
+
+import android.os.Build
+import com.sweak.qralarm.core.domain.alarm.Alarm
+import com.sweak.qralarm.core.domain.alarm.AlarmsRepository
+import com.sweak.qralarm.core.domain.alarm.DEFAULT_CANCEL_LOCK_DURATION_IN_MINUTES
+import com.sweak.qralarm.core.domain.alarm.DEFAULT_GENTLE_WAKE_UP_DURATION_IN_SECONDS
+import com.sweak.qralarm.core.domain.alarm.DEFAULT_TEMPORARY_MUTE_DURATION_IN_SECONDS
+import com.sweak.qralarm.core.domain.alarm.DeleteAlarm
+import com.sweak.qralarm.core.domain.alarm.DisableAlarm
+import com.sweak.qralarm.core.domain.alarm.DismissAlarm
+import com.sweak.qralarm.core.domain.alarm.SetAlarm
+import com.sweak.qralarm.core.domain.alarm.SnoozeAlarm
+import com.sweak.qralarm.core.domain.alarm.StopAlarmRinging
+import com.sweak.qralarm.eink.alarm.EInkAlarmOptions
+import com.sweak.qralarm.eink.ringing.EInkRingingGuard
+import dagger.Lazy
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.time.Clock
+import java.time.DayOfWeek
+import java.util.UUID
+import javax.inject.Inject
+import javax.inject.Singleton
+
+/**
+ * Keeps the phone and the Touch Lite in step:
+ * - Stopping or snoozing a ring on one stops / snoozes the same ring on the other (server long
+ *   poll while ringing, plus a BLE advert for when there is no network).
+ * - Linked alarms share their time, days and settings (through the server).
+ *
+ * Safety: a sync message can only stop or snooze a ring that is already happening here, for the
+ * same alarm, started within 3 minutes of the remote one. Any failure means the alarm just rings.
+ */
+@Singleton
+class SyncCoordinator @Inject constructor(
+    private val store: SyncStore,
+    private val server: SyncServerClient,
+    private val ble: SyncBle,
+    private val alarmsRepository: AlarmsRepository,
+    // Lazy: DismissAlarm's listeners include this class.
+    private val dismissAlarm: Lazy<DismissAlarm>,
+    private val snoozeAlarm: SnoozeAlarm,
+    private val stopAlarmRinging: StopAlarmRinging,
+    private val setAlarm: SetAlarm,
+    private val disableAlarm: DisableAlarm,
+    private val deleteAlarm: DeleteAlarm,
+    private val ringingGuard: EInkRingingGuard,
+    private val clock: Clock
+) {
+    data class LocalRing(val alarmId: Long, val syncId: String?, val startedAt: Long)
+
+    data class Status(
+        val isPaired: Boolean = false,
+        val groupId: String? = null,
+        val serverUrl: String? = null,
+        val lastServerContactAt: Long? = null,
+        val lastServerError: String? = null,
+        val lastRemoteEventAt: Long? = null,
+        val linkedAlarms: Int = 0
+    )
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val applyMutex = Mutex()
+    private val configMutex = Mutex()
+
+    private val currentRing = MutableStateFlow<LocalRing?>(null)
+    private var ringJob: Job? = null
+    private var appJob: Job? = null
+
+    /** Remote stops / snoozes from the last hours, for a local ring that starts a bit later. */
+    private val recentRemoteRingEvents = ArrayDeque<SyncEvent>()
+
+    /** Alarms being stopped because of a remote event: don't echo them back. */
+    private val applyingRemote = mutableSetOf<Long>()
+
+    private val _status = MutableStateFlow(Status())
+    val status: StateFlow<Status> = _status.asStateFlow()
+
+    private val deviceName: String = "${Build.MANUFACTURER} ${Build.MODEL}".trim()
+
+    // ---------------------------------------------------------------- lifecycle
+
+    /** Called from Application.onCreate: keeps alarm settings in step while the app is alive. */
+    fun onAppStart() {
+        appJob?.cancel()
+        appJob = scope.launch {
+            store.update { it } // persists a stable device id
+            launch {
+                store.state.collectLatest { state ->
+                    _status.value = Status(
+                        isPaired = state.pairing != null,
+                        groupId = state.pairing?.groupId,
+                        serverUrl = state.pairing?.serverUrl,
+                        lastServerContactAt = state.lastServerContactAt,
+                        lastServerError = state.lastServerError,
+                        lastRemoteEventAt = state.lastRemoteEventAt,
+                        linkedAlarms = state.links.size
+                    )
+                }
+            }
+            alarmsRepository.getAllAlarms().collectLatest {
+                delay(CONFIG_DEBOUNCE_MILLIS)
+                syncConfigQuietly()
+            }
+        }
+    }
+
+    /** Called every 15 minutes by the health worker, and after pairing. */
+    suspend fun periodicSync() {
+        syncConfigQuietly()
+    }
+
+    // ---------------------------------------------------------------- ringing
+
+    /** Called by AlarmService when [alarm] starts ringing. */
+    fun onRingStarted(alarm: Alarm) {
+        onRingStopped()
+        val job = scope.launch {
+            val state = store.get()
+            val pairing = state.pairing ?: return@launch
+            val ring = LocalRing(alarm.alarmId, state.links[alarm.alarmId], clock.millis())
+            currentRing.value = ring
+            val syncId = ring.syncId ?: return@launch
+
+            // Stopped on the other device just before this one started ringing?
+            recentRemoteRingEvents.toList().forEach { tryApplyToRing(it) }
+
+            // Outlives the ring: the watchdog on the server needs to hear about it either way.
+            val ringing = newEvent(SyncEvent.Type.RINGING, syncId, ring.startedAt)
+            scope.launch { postWithRetries(pairing, ringing) }
+            launch { pollWhileRinging(pairing) }
+            launch { scanBleWhileRinging(pairing, syncId, ring) }
+        }
+        ringJob = job
+    }
+
+    /** Called by AlarmService when the ring stops for any reason. */
+    fun onRingStopped() {
+        ringJob?.cancel()
+        ringJob = null
+        currentRing.value = null
+    }
+
+    /** From the dismiss listener: this device's ring was properly stopped. */
+    fun onLocalDismissed(alarmId: Long, reason: DismissAlarm.Reason) {
+        if (alarmId in applyingRemote) return
+        if (reason == DismissAlarm.Reason.CodeScannedBeforeAlarmFired) return
+        val ring = currentRing.value?.takeIf { it.alarmId == alarmId } ?: return
+        publishRingEvent(ring, SyncEvent.Type.DISMISSED, reason = reason.name, snoozedUntil = null)
+    }
+
+    /** From the alarm screen: this device's ring was snoozed. */
+    fun onLocalSnoozed(alarmId: Long) {
+        if (alarmId in applyingRemote) return
+        val ring = currentRing.value?.takeIf { it.alarmId == alarmId } ?: return
+        scope.launch {
+            val until = alarmsRepository.getAlarm(alarmId)?.snoozeConfig?.nextSnoozedAlarmTimeInMillis
+            publishRingEvent(ring, SyncEvent.Type.SNOOZED, reason = null, snoozedUntil = until)
+        }
+    }
+
+    private fun publishRingEvent(
+        ring: LocalRing,
+        type: SyncEvent.Type,
+        reason: String?,
+        snoozedUntil: Long?
+    ) {
+        val syncId = ring.syncId ?: return
+        scope.launch {
+            val pairing = store.get().pairing ?: return@launch
+            val event = newEvent(type, syncId, ring.startedAt).copy(
+                reason = reason,
+                snoozedUntil = snoozedUntil
+            )
+            store.markHandled(event.id)
+            BlePacket.encode(pairing, event)?.let { ble.advertise(it, BLE_ADVERT_MILLIS) }
+            postWithRetries(pairing, event)
+        }
+    }
+
+    /** Wi-Fi may still be waking up next to a ringing alarm: keep trying for a few minutes. */
+    private suspend fun postWithRetries(pairing: SyncPairing, event: SyncEvent) {
+        repeat(POST_ATTEMPTS) { attempt ->
+            if (postQuietly(pairing, event)) return
+            delay(if (attempt < 3) 2_000L else 10_000L)
+        }
+    }
+
+    private suspend fun pollWhileRinging(pairing: SyncPairing) {
+        val baseUrl = pairing.serverUrl ?: return
+        var failures = 0
+        while (currentCoroutineContext().isActive) {
+            try {
+                val after = store.get().lastSeq
+                val response = server.poll(baseUrl, pairing.groupId, after, LONG_POLL_SECONDS)
+                onServerContact(null)
+                handleServerEvents(pairing, response)
+                failures = 0
+            } catch (exception: CancellationException) {
+                throw exception
+            } catch (exception: Exception) {
+                onServerContact(exception)
+                failures++
+                delay(if (failures < 5) 2_000L else 10_000L)
+            }
+        }
+    }
+
+    private suspend fun scanBleWhileRinging(pairing: SyncPairing, syncId: String, ring: LocalRing) {
+        if (!ble.canScan()) return
+        val tag = BlePacket.syncTag(syncId)
+        while (currentCoroutineContext().isActive) {
+            try {
+                ble.scan().collect { bytes ->
+                    val packet = BlePacket.decode(pairing, bytes) ?: return@collect
+                    if (packet.syncTag != tag) return@collect
+                    val startedAt = packet.ringStartedMinute.toLong() * 60_000L
+                    val event = SyncEvent(
+                        id = "ble-${packet.type}-${packet.syncTag}-${packet.ringStartedMinute}",
+                        deviceId = "ble",
+                        type = packet.type,
+                        syncId = syncId,
+                        ringStartedAt = startedAt + 30_000L, // middle of the minute
+                        sentAt = clock.millis()
+                    )
+                    tryApplyToRing(event)
+                }
+            } catch (exception: CancellationException) {
+                throw exception
+            } catch (_: Exception) {
+                delay(5_000L)
+            }
+        }
+    }
+
+    /** Stops or snoozes the local ring if [event] is about the very same ring. */
+    private suspend fun tryApplyToRing(event: SyncEvent) {
+        val ring = currentRing.value ?: return
+        if (!SyncProtocol.appliesToLocalRing(event, ring.syncId, ring.startedAt)) return
+
+        withContext(NonCancellable) {
+            applyMutex.withLock {
+                val alarm = alarmsRepository.getAlarm(ring.alarmId)
+                if (alarm?.isAlarmRunning != true || currentRing.value != ring) return@withLock
+                applyingRemote += ring.alarmId
+                try {
+                    when (event.type) {
+                        SyncEvent.Type.DISMISSED -> {
+                            val reason = if (event.reason == DismissAlarm.Reason.EmergencyTaskCompleted.name) {
+                                DismissAlarm.Reason.EmergencyTaskCompleted
+                            } else {
+                                DismissAlarm.Reason.CodeScanned
+                            }
+                            dismissAlarm.get()(alarmId = ring.alarmId, reason = reason)
+                        }
+
+                        SyncEvent.Type.SNOOZED -> {
+                            val result = snoozeAlarm(
+                                alarmId = ring.alarmId,
+                                isReschedulingCurrentOrMissedSnooze = false
+                            )
+                            // No snoozes left here: keep ringing rather than guess.
+                            if (result is SnoozeAlarm.Result.NotAvailable) return@withLock
+                        }
+
+                        else -> return@withLock
+                    }
+                    currentRing.value = null
+                    ringingGuard.stop()
+                    ringingGuard.signalExternalStop(ring.alarmId)
+                    stopAlarmRinging(alarmId = ring.alarmId)
+                } finally {
+                    applyingRemote -= ring.alarmId
+                }
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- server events
+
+    private suspend fun handleServerEvents(pairing: SyncPairing, response: SyncServerClient.PollResponse) {
+        val myId = store.get().deviceId
+        for (stored in response.events) {
+            val event = SyncProtocol.open(pairing, stored.env, clock.millis())
+            if (event != null && event.deviceId != myId && store.markHandled(event.id)) {
+                store.update { it.copy(lastRemoteEventAt = clock.millis()) }
+                handleRemote(event)
+            }
+        }
+        if (response.last > 0) store.update { it.copy(lastSeq = maxOf(it.lastSeq, response.last)) }
+    }
+
+    private suspend fun handleRemote(event: SyncEvent) {
+        when (event.type) {
+            SyncEvent.Type.DISMISSED, SyncEvent.Type.SNOOZED -> {
+                recentRemoteRingEvents.addLast(event)
+                while (recentRemoteRingEvents.size > 20) recentRemoteRingEvents.removeFirst()
+                tryApplyToRing(event)
+            }
+            SyncEvent.Type.UPSERT -> applyUpsert(event)
+            SyncEvent.Type.DELETE -> applyDelete(event)
+            SyncEvent.Type.RINGING, SyncEvent.Type.SCHEDULE -> Unit
+        }
+    }
+
+    /** Fetches everything the server has for us, without waiting. */
+    private suspend fun fetchOnce(pairing: SyncPairing) {
+        val baseUrl = pairing.serverUrl ?: return
+        repeat(MAX_FETCH_PAGES) {
+            val after = store.get().lastSeq
+            val response = server.poll(baseUrl, pairing.groupId, after, waitSeconds = 0)
+            onServerContact(null)
+            handleServerEvents(pairing, response)
+            if (response.events.isEmpty() || response.last <= after) return
+        }
+    }
+
+    // ---------------------------------------------------------------- alarm settings
+
+    private suspend fun syncConfigQuietly() {
+        try {
+            configMutex.withLock {
+                val pairing = store.get().pairing ?: return
+                if (pairing.serverUrl == null) return
+                fetchOnce(pairing)
+                publishConfig(pairing)
+            }
+            // Keeps the server's missed-alarm watchdog current after every change:
+            sendSchedule()
+        } catch (exception: CancellationException) {
+            throw exception
+        } catch (exception: Exception) {
+            onServerContact(exception)
+        }
+    }
+
+    private suspend fun publishConfig(pairing: SyncPairing) {
+        val alarms = alarmsRepository.getAllAlarms().first()
+        val now = clock.millis()
+
+        // Give every alarm a shared id first, so ids stay stable even if posting fails:
+        val state = store.update { current ->
+            val links = current.links.toMutableMap()
+            alarms.forEach { alarm -> links.getOrPut(alarm.alarmId) { UUID.randomUUID().toString() } }
+            current.copy(links = links)
+        }
+
+        for (alarm in alarms) {
+            val syncId = state.links[alarm.alarmId] ?: continue
+            val config = alarm.toSyncedConfig()
+            val fingerprint = config.fingerprint()
+            if (state.known[syncId]?.fingerprint == fingerprint) continue
+
+            val event = newEvent(SyncEvent.Type.UPSERT, syncId, null)
+                .copy(config = config, editedAt = now)
+            server.post(pairing.serverUrl!!, SyncProtocol.seal(pairing, event))
+            store.update {
+                it.copy(known = it.known + (syncId to KnownConfig(fingerprint, now)))
+            }
+        }
+
+        val existingIds = alarms.map { it.alarmId }.toSet()
+        for ((alarmId, syncId) in state.links) {
+            if (alarmId in existingIds) continue
+            val event = newEvent(SyncEvent.Type.DELETE, syncId, null).copy(editedAt = now)
+            server.post(pairing.serverUrl!!, SyncProtocol.seal(pairing, event))
+            store.update { it.copy(links = it.links - alarmId, known = it.known - syncId) }
+        }
+        onServerContact(null)
+    }
+
+    private suspend fun applyUpsert(event: SyncEvent) {
+        val syncId = event.syncId ?: return
+        val config = event.config ?: return
+        val editedAt = event.editedAt ?: event.sentAt
+        val state = store.get()
+        val alarms = alarmsRepository.getAllAlarms().first()
+        val local = alarms.map { ConfigMerge.LocalLinkedAlarm(it.alarmId, state.links[it.alarmId], it.toSyncedConfig()) }
+
+        val decision = ConfigMerge.decideUpsert(
+            syncId = syncId,
+            config = config,
+            editedAt = editedAt,
+            localAlarms = local,
+            remoteKnownSyncIds = state.remoteKnown,
+            lastEditedAt = state.known[syncId]?.editedAt
+        )
+
+        val alarmId: Long = when (decision) {
+            is ConfigMerge.Decision.Ignore -> {
+                store.update { it.copy(remoteKnown = it.remoteKnown + syncId) }
+                return
+            }
+            is ConfigMerge.Decision.Update -> decision.alarmId
+            is ConfigMerge.Decision.Relink -> decision.alarmId
+            is ConfigMerge.Decision.Create ->
+                alarmsRepository.addOrEditAlarm(newAlarm(config))
+        }
+
+        if (decision !is ConfigMerge.Decision.Create) {
+            val alarm = alarmsRepository.getAlarm(alarmId) ?: return
+            alarmsRepository.addOrEditAlarm(alarm.withSyncedConfig(config))
+        }
+
+        // Record before scheduling, so the local change isn't sent straight back:
+        store.update {
+            it.copy(
+                links = it.links.filterValues { id -> id != syncId } + (alarmId to syncId),
+                known = it.known + (syncId to KnownConfig(config.fingerprint(), editedAt)),
+                remoteKnown = it.remoteKnown + syncId
+            )
+        }
+        reschedule(alarmId)
+    }
+
+    private suspend fun applyDelete(event: SyncEvent) {
+        val syncId = event.syncId ?: return
+        val state = store.get()
+        val editedAt = event.editedAt ?: event.sentAt
+        if ((state.known[syncId]?.editedAt ?: 0L) >= editedAt) return
+        val alarmId = state.links.entries.firstOrNull { it.value == syncId }?.key
+        if (alarmId != null) {
+            val alarm = alarmsRepository.getAlarm(alarmId)
+            // Never delete an alarm while it rings; it'll be removed on the next settings sync.
+            if (alarm?.isAlarmRunning == true) return
+            if (alarm != null) deleteAlarm(alarmId)
+        }
+        store.update {
+            it.copy(
+                links = if (alarmId != null) it.links - alarmId else it.links,
+                known = it.known - syncId,
+                remoteKnown = it.remoteKnown + syncId
+            )
+        }
+    }
+
+    private suspend fun reschedule(alarmId: Long) {
+        val alarm = alarmsRepository.getAlarm(alarmId) ?: return
+        // A ringing or snoozed alarm keeps its current schedule; the new settings apply from its
+        // next occurrence.
+        if (alarm.isAlarmRunning || alarm.snoozeConfig.isAlarmSnoozed) return
+        if (alarm.isAlarmEnabled) {
+            setAlarm(alarmId = alarmId, isReschedulingMissedAlarm = false)
+        } else {
+            disableAlarm(alarmId = alarmId)
+        }
+    }
+
+    private suspend fun sendSchedule() {
+        try {
+            val state = store.get()
+            val pairing = state.pairing ?: return
+            if (pairing.serverUrl == null) return
+            val schedule = alarmsRepository.getAllAlarms().first().mapNotNull { alarm ->
+                val syncId = state.links[alarm.alarmId] ?: return@mapNotNull null
+                val at = when {
+                    alarm.snoozeConfig.isAlarmSnoozed -> alarm.snoozeConfig.nextSnoozedAlarmTimeInMillis
+                    alarm.isAlarmEnabled -> alarm.nextAlarmTimeInMillis
+                    else -> null
+                } ?: return@mapNotNull null
+                ScheduledRing(syncId, at)
+            }
+            postQuietly(pairing, newEvent(SyncEvent.Type.SCHEDULE, null, null).copy(schedule = schedule))
+        } catch (exception: CancellationException) {
+            throw exception
+        } catch (_: Exception) {
+        }
+    }
+
+    // ---------------------------------------------------------------- pairing
+
+    suspend fun createPairing(serverUrl: String?): SyncPairing {
+        val pairing = SyncPairing.create(serverUrl)
+        savePairing(pairing)
+        return pairing
+    }
+
+    suspend fun join(text: String): Boolean {
+        val pairing = SyncPairing.parse(text) ?: return false
+        savePairing(pairing)
+        return true
+    }
+
+    suspend fun setServerUrl(serverUrl: String?) {
+        val pairing = store.get().pairing ?: return
+        val url = serverUrl?.trim()?.trimEnd('/')?.takeIf { it.isNotEmpty() }
+        store.update { it.copy(pairingUri = pairing.copy(serverUrl = url).toUri(), lastServerError = null) }
+        scope.launch { periodicSync() }
+    }
+
+    suspend fun unpair() {
+        ble.stopAdvertising()
+        store.update {
+            SyncState(deviceId = it.deviceId)
+        }
+    }
+
+    suspend fun currentPairing(): SyncPairing? = store.get().pairing
+
+    /** Checks the server answers; returns null on success or the error text. */
+    suspend fun testServer(): String? {
+        val pairing = store.get().pairing ?: return "Not paired"
+        val url = pairing.serverUrl ?: return "No server set"
+        return try {
+            server.poll(url, pairing.groupId, Long.MAX_VALUE / 2, waitSeconds = 0)
+            onServerContact(null)
+            null
+        } catch (exception: Exception) {
+            onServerContact(exception)
+            exception.message ?: exception.javaClass.simpleName
+        }
+    }
+
+    private suspend fun savePairing(pairing: SyncPairing) {
+        store.update {
+            // A new group starts clean: links and history belong to the old one.
+            SyncState(deviceId = it.deviceId, pairingUri = pairing.toUri())
+        }
+        scope.launch { periodicSync() }
+    }
+
+    // ---------------------------------------------------------------- helpers
+
+    private suspend fun postQuietly(pairing: SyncPairing, event: SyncEvent): Boolean {
+        val url = pairing.serverUrl ?: return false
+        return try {
+            server.post(url, SyncProtocol.seal(pairing, event))
+            onServerContact(null)
+            true
+        } catch (exception: CancellationException) {
+            throw exception
+        } catch (exception: Exception) {
+            onServerContact(exception)
+            false
+        }
+    }
+
+    private suspend fun onServerContact(error: Exception?) {
+        val now = clock.millis()
+        store.update {
+            if (error == null) it.copy(lastServerContactAt = now, lastServerError = null)
+            else it.copy(lastServerError = error.message ?: error.javaClass.simpleName)
+        }
+    }
+
+    private suspend fun newEvent(type: SyncEvent.Type, syncId: String?, ringStartedAt: Long?): SyncEvent =
+        SyncEvent(
+            id = UUID.randomUUID().toString(),
+            deviceId = store.get().deviceId,
+            deviceName = deviceName,
+            type = type,
+            syncId = syncId,
+            ringStartedAt = ringStartedAt,
+            sentAt = clock.millis()
+        )
+
+    private fun newAlarm(config: SyncedAlarmConfig): Alarm = Alarm(
+        alarmId = 0,
+        alarmHourOfDay = config.hour,
+        alarmMinute = config.minute,
+        isAlarmEnabled = config.enabled,
+        isAlarmRunning = false,
+        repeatingMode = Alarm.RepeatingMode.Once,
+        nextAlarmTimeInMillis = clock.millis(),
+        snoozeConfig = Alarm.SnoozeConfig(
+            snoozeMode = Alarm.SnoozeMode(config.snoozes, config.snoozeMinutes),
+            numberOfSnoozesLeft = config.snoozes,
+            isAlarmSnoozed = false,
+            nextSnoozedAlarmTimeInMillis = null
+        ),
+        ringtone = Alarm.Ringtone.GENTLE_GUITAR,
+        customRingtoneUriString = null,
+        alarmVolumeMode = Alarm.AlarmVolumeMode.System,
+        areVibrationsEnabled = true,
+        isUsingCode = config.usesCode,
+        assignedCode = null,
+        isOpenCodeLinkEnabled = false,
+        cancelLockDurationInMinutes = DEFAULT_CANCEL_LOCK_DURATION_IN_MINUTES,
+        isEmergencyTaskEnabled = config.emergency,
+        alarmLabel = config.label,
+        gentleWakeUpDurationInSeconds = DEFAULT_GENTLE_WAKE_UP_DURATION_IN_SECONDS,
+        temporaryMuteDurationInSeconds = DEFAULT_TEMPORARY_MUTE_DURATION_IN_SECONDS,
+        skipAlarmUntilTimeInMillis = config.skipUntil,
+        einkOptions = EInkAlarmOptions()
+    ).withSyncedConfig(config)
+
+    companion object {
+        private const val CONFIG_DEBOUNCE_MILLIS = 3_000L
+        private const val LONG_POLL_SECONDS = 20
+        private const val BLE_ADVERT_MILLIS = 10 * 60 * 1000L
+        private const val POST_ATTEMPTS = 12
+        private const val MAX_FETCH_PAGES = 20
+    }
+}
+
+/** The shared part of an alarm. */
+fun Alarm.toSyncedConfig(): SyncedAlarmConfig = SyncedAlarmConfig(
+    hour = alarmHourOfDay,
+    minute = alarmMinute,
+    days = (repeatingMode as? Alarm.RepeatingMode.Days)?.repeatingDaysOfWeek
+        ?.map { it.value }?.distinct()?.sorted() ?: emptyList(),
+    enabled = isAlarmEnabled,
+    label = alarmLabel,
+    usesCode = isUsingCode,
+    emergency = isEmergencyTaskEnabled,
+    snoozes = snoozeConfig.snoozeMode.numberOfSnoozes,
+    snoozeMinutes = snoozeConfig.snoozeMode.snoozeDurationInMinutes,
+    skipUntil = skipAlarmUntilTimeInMillis,
+    chain = einkOptions.chainDelaysMinutes,
+    doNotLeave = einkOptions.isDoNotLeaveEnabled,
+    powerOffGuard = einkOptions.isPowerOffGuardEnabled,
+    blockVolumeDown = einkOptions.isBlockVolumeDownEnabled,
+    keepRingerOn = einkOptions.isKeepRingerOnEnabled
+)
+
+/** Applies the shared part; ringtone, volume, codes and beacon / earbud ticks stay as they are. */
+fun Alarm.withSyncedConfig(config: SyncedAlarmConfig): Alarm = copy(
+    alarmHourOfDay = config.hour,
+    alarmMinute = config.minute,
+    repeatingMode = if (config.days.isEmpty()) {
+        Alarm.RepeatingMode.Once
+    } else {
+        Alarm.RepeatingMode.Days(config.days.distinct().sorted().map { DayOfWeek.of(it) })
+    },
+    isAlarmEnabled = config.enabled,
+    alarmLabel = config.label,
+    isUsingCode = config.usesCode,
+    isEmergencyTaskEnabled = config.emergency,
+    snoozeConfig = snoozeConfig.copy(
+        snoozeMode = Alarm.SnoozeMode(config.snoozes, config.snoozeMinutes),
+        numberOfSnoozesLeft = if (snoozeConfig.isAlarmSnoozed) {
+            snoozeConfig.numberOfSnoozesLeft.coerceAtMost(config.snoozes)
+        } else {
+            config.snoozes
+        }
+    ),
+    skipAlarmUntilTimeInMillis = config.skipUntil,
+    einkOptions = einkOptions.copy(
+        chainDelaysMinutes = config.chain,
+        isDoNotLeaveEnabled = config.doNotLeave,
+        isPowerOffGuardEnabled = config.powerOffGuard,
+        isBlockVolumeDownEnabled = config.blockVolumeDown,
+        isKeepRingerOnEnabled = config.keepRingerOn
+    )
+)

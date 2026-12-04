@@ -32,6 +32,7 @@ import com.sweak.qralarm.core.navigation.routes.AlarmRoute
 import com.sweak.qralarm.eink.alarm.EInkAlarmOptions
 import com.sweak.qralarm.eink.disarm.HandsFreeDisarmRunner
 import com.sweak.qralarm.eink.ringing.EInkRingingGuard
+import com.sweak.qralarm.sync.SyncCoordinator
 import com.sweak.qralarm.eink.disarm.LocalHandsFreeHint
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.flow.collectLatest
@@ -59,6 +60,9 @@ class AlarmActivity : FragmentActivity() {
 
     @Inject
     lateinit var handsFreeDisarmRunner: HandsFreeDisarmRunner
+
+    @Inject
+    lateinit var syncCoordinator: SyncCoordinator
 
     @Inject
     lateinit var eInkRingingGuard: EInkRingingGuard
@@ -183,8 +187,9 @@ class AlarmActivity : FragmentActivity() {
             }
         }
         lifecycleScope.launch {
-            handsFreeDisarmRunner.disarmed.collect { disarmedAlarmId ->
-                if (disarmedAlarmId == alarmId && !isAlarmFinishing) finishAlarm()
+            // Stopped hands-free or from the other device: close at once.
+            eInkRingingGuard.externalStops.collect { stoppedAlarmId ->
+                if (stoppedAlarmId == alarmId && !isAlarmFinishing) closeScreen()
             }
         }
     }
@@ -276,6 +281,7 @@ class AlarmActivity : FragmentActivity() {
 
     // An activity launched from MainActivity stays open to show the snoozed alarm:
     private fun finishSnoozedAlarm() {
+        syncCoordinator.onLocalSnoozed(alarmId)
         isAlarmFinishing = true
         eInkRingingGuard.stop()
         lifecycleScope.launch {

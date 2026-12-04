@@ -11,11 +11,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -41,10 +38,6 @@ class HandsFreeDisarmRunner @Inject constructor(
     private val _hint = MutableStateFlow<HandsFreeHint?>(null)
     /** What the alarm screens show: which hands-free methods are listening for this alarm. */
     val hint: StateFlow<HandsFreeHint?> = _hint.asStateFlow()
-
-    private val _disarmed = MutableSharedFlow<Long>(extraBufferCapacity = 4)
-    /** Emits the id of an alarm that was just stopped hands-free. */
-    val disarmed: SharedFlow<Long> = _disarmed.asSharedFlow()
 
     data class HandsFreeHint(val alarmId: Long, val text: String)
 
@@ -75,9 +68,9 @@ class HandsFreeDisarmRunner @Inject constructor(
 
                 dismissAlarm(alarmId = alarmId, reason = DismissAlarm.Reason.CodeScanned)
                 _hint.value = null
-                _disarmed.tryEmit(alarmId)
                 // Clears "do not leave" at once, so closing the alarm screen isn't undone:
                 ringingGuard.stop()
+                ringingGuard.signalExternalStop(alarmId)
                 stopAlarmRinging(alarmId = alarmId)
             }
         }

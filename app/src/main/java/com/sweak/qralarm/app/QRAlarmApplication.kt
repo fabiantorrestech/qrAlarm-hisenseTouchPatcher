@@ -22,6 +22,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import com.sweak.qralarm.sync.SyncCoordinator
 import javax.inject.Inject
 
 @HiltAndroidApp
@@ -42,6 +43,9 @@ class QRAlarmApplication : Application(), Configuration.Provider {
     @Inject
     lateinit var eInkSettingsRepository: EInkSettingsRepository
 
+    @Inject
+    lateinit var syncCoordinator: SyncCoordinator
+
     private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     override fun onCreate() {
@@ -53,6 +57,8 @@ class QRAlarmApplication : Application(), Configuration.Provider {
         createNotificationChannels()
         widgetUpdater.startObserving()
         startEInkGuard()
+        // Phone <-> Touch sync (does nothing until paired):
+        syncCoordinator.onAppStart()
     }
 
     /**
