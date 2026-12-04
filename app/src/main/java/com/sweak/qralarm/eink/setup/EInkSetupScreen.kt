@@ -2,6 +2,7 @@ package com.sweak.qralarm.eink.setup
 
 import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
+import android.content.ComponentName
 import android.content.Intent
 import android.provider.Settings
 import android.widget.Toast
@@ -393,6 +394,57 @@ fun EInkSetupScreen(
                     style = MaterialTheme.typography.bodySmall
                 )
             }
+
+            // ---------------- Hisense protection ----------------
+            if (state.isHisenseDevice) {
+                SetupCard(title = "Hisense protection") {
+                    val autorunText = when (state.hisenseAutorunState) {
+                        ShizukuGranter.AutorunState.Allowed -> "Auto-run: Allowed ✓"
+                        ShizukuGranter.AutorunState.Forbidden -> "Auto-run: Forbidden ✗"
+                        ShizukuGranter.AutorunState.Unknown -> "Auto-run: unknown (needs Shizuku)"
+                    }
+                    Text(
+                        autorunText,
+                        fontWeight = if (state.hisenseAutorunState == ShizukuGranter.AutorunState.Allowed) {
+                            FontWeight.Normal
+                        } else {
+                            FontWeight.Bold
+                        }
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            try {
+                                context.startActivity(
+                                    Intent().setComponent(
+                                        ComponentName(HISENSE_AUTORUN_PACKAGE, HISENSE_AUTORUN_ACTIVITY)
+                                    )
+                                )
+                            } catch (_: ActivityNotFoundException) {
+                                Toast.makeText(context, "Couldn't open Hisense Auto-run settings", Toast.LENGTH_SHORT).show()
+                            } catch (_: SecurityException) {
+                                Toast.makeText(context, "Couldn't open Hisense Auto-run settings", Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Open Auto-run settings") }
+                    Text(
+                        "Find QRAlarm in the list and switch it to Allowed. Without this, Hisense " +
+                                "won't restart the app after it kills it, and alarms can be missed.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+
+                    HorizontalDivider()
+
+                    HisenseWhitelistLine("Freeze whitelist", state.isInHisenseFreezeWhitelist)
+                    HisenseWhitelistLine("Memory-clean whitelist", state.isInHisenseMemoryCleanWhitelists)
+                    if (state.isInHisenseFreezeWhitelist != true || state.isInHisenseMemoryCleanWhitelists != true) {
+                        Text(
+                            "\"Grant everything with Shizuku\" above adds QRAlarm to both whitelists.",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
+            }
         }
     }
 
@@ -463,6 +515,22 @@ private fun ToggleRow(title: String, checked: Boolean, onCheckedChange: (Boolean
         Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
 }
+
+/** "Freeze whitelist ✓" / "✗" / "unknown (needs Shizuku)". [isIn] null = couldn't be read. */
+@Composable
+private fun HisenseWhitelistLine(label: String, isIn: Boolean?) {
+    Text(
+        when (isIn) {
+            true -> "$label ✓"
+            false -> "$label ✗"
+            null -> "$label: unknown (needs Shizuku)"
+        },
+        fontWeight = if (isIn == true) FontWeight.Normal else FontWeight.Bold
+    )
+}
+
+private const val HISENSE_AUTORUN_PACKAGE = "com.hmct.mobilesafe.tools.autorun"
+private const val HISENSE_AUTORUN_ACTIVITY = "com.hmct.mobilesafe.tools.autorun.AutoRunMainActivity"
 
 @Composable
 private fun StatusLine(label: String, ok: Boolean) {

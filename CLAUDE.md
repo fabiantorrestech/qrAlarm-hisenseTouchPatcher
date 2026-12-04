@@ -47,6 +47,7 @@ Fork of QRAlarm (GPL-3.0, Kotlin, Jetpack Compose, Hilt, Room, DataStore, WorkMa
 
 ## Device facts (Hisense Touch, serial abd39d53)
 - Hisense kills/freezes apps not in its own lists: `global/freez_white_list_apps`, `system/memory_clear_white_list`, `system/memory_clear_white_list_auto_clean`, `system/memory_clear_white_list_high_power` (comma / `pkg-0;` formats). Cleaner: `com.hmct.platform.core`.
+- Hisense Auto-run ("Self-running management", `com.hmct.mobilesafe.tools.autorun/.AutoRunMainActivity`) shows up only as `restricted=true` (Forbided to autorun) / `restricted=false` (Allowed) on the `User 0:` line of `dumpsys package <pkg>`. No shell command or setting changes it; only that screen can.
 - Stock clock `com.android.deskclock` accepts `SET_ALARM` / `DISMISS_ALARM`.
 
 ## How work runs (set 2026-12-04)

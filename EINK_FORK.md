@@ -112,11 +112,26 @@ adb shell appops set $PKG SYSTEM_ALERT_WINDOW allow             # Do not leave a
 # Power-off guard / Do not leave alarm: turn on "QRAlarm E-Ink guard" in Settings → Accessibility
 ```
 
+Hisense (Touch OS) only: add the app to Hisense's own whitelists. Each line reads the list, keeps every entry, and appends the app only if it's missing ("Grant everything with Shizuku" runs the same commands). For the debug build use `com.sweak.qralarm.eink.debug`.
+
+```sh
+# Freeze whitelist: "pkg1,pkg2," (comma after each entry)
+adb shell 'e=com.sweak.qralarm.eink; s=$(settings get global freez_white_list_apps); case ",$s," in *",$e,"*) ;; *) case "$s" in null|"") n="$e," ;; *",") n="$s$e," ;; *) n="$s,$e," ;; esac; settings put global freez_white_list_apps "$n" ;; esac'
+# Memory-clean whitelists: "pkg1-0;pkg2-0;" (<package>-<user id>;)
+adb shell 'e=com.sweak.qralarm.eink-0; for k in memory_clear_white_list memory_clear_white_list_auto_clean memory_clear_white_list_high_power; do s=$(settings get system $k); case ";$s;" in *";$e;"*) ;; *) case "$s" in null|"") n="$e;" ;; *";") n="$s$e;" ;; *) n="$s;$e;" ;; esac; settings put system $k "$n" ;; esac; done'
+```
+
+Hisense Auto-run can't be changed from a shell. Open Hisense's "Self-running management" screen (or `adb shell am start -n com.hmct.mobilesafe.tools.autorun/.AutoRunMainActivity`), find QRAlarm and switch it to "Allowed to autorun". Without it, Hisense won't restart the app after killing it.
+
 Check the results:
 
 ```sh
 adb shell dumpsys deviceidle whitelist | grep eink
 adb shell cmd appops get com.sweak.qralarm.eink
+# Hisense only:
+adb shell settings get global freez_white_list_apps
+adb shell settings get system memory_clear_white_list
+adb shell dumpsys package com.sweak.qralarm.eink | grep "User 0:"   # restricted=false = Auto-run allowed
 ```
 
 ## Beacon tips

@@ -23,6 +23,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
@@ -74,7 +75,12 @@ data class EInkSetupState(
     val isShizukuBusy: Boolean = false,
     val shizukuProgress: String? = null,
     val shizukuDiagnostics: String = "",
-    val shizukuResults: List<ShizukuGranter.CommandResult> = emptyList()
+    val shizukuResults: List<ShizukuGranter.CommandResult> = emptyList(),
+    // Hisense protection (shown only on Hisense devices). null = unknown.
+    val isHisenseDevice: Boolean = false,
+    val hisenseAutorunState: ShizukuGranter.AutorunState = ShizukuGranter.AutorunState.Unknown,
+    val isInHisenseFreezeWhitelist: Boolean? = null,
+    val isInHisenseMemoryCleanWhitelists: Boolean? = null
 )
 
 @HiltViewModel
@@ -93,6 +99,7 @@ class EInkSetupViewModel @Inject constructor(
     val state = _state.asStateFlow()
 
     private var scanJob: Job? = null
+    private var hisenseRefreshJob: Job? = null
 
     // Declared before init {} so they exist when init registers them:
     private val binderReceivedListener = Shizuku.OnBinderReceivedListener { refreshStatus() }
@@ -153,8 +160,38 @@ class EInkSetupViewModel @Inject constructor(
                 } catch (_: Throwable) {
                     ShizukuGranter.Status.NotRunning
                 },
-                shizukuDiagnostics = shizukuGranter.diagnostics()
+                shizukuDiagnostics = shizukuGranter.diagnostics(),
+                isHisenseDevice = ShizukuGranter.isHisenseDevice()
             )
+        }
+        refreshHisenseProtection()
+    }
+
+    /** Auto-run and whitelists change outside the app (Hisense's Auto-run screen, its cleaner). */
+    private fun refreshHisenseProtection() {
+        if (!ShizukuGranter.isHisenseDevice()) return
+        // The newest refresh wins, e.g. the one after returning from the Auto-run screen:
+        hisenseRefreshJob?.cancel()
+        hisenseRefreshJob = viewModelScope.launch {
+            val autorunState = try {
+                shizukuGranter.hisenseAutorunState()
+            } catch (_: Throwable) {
+                ShizukuGranter.AutorunState.Unknown
+            }
+            val whitelistState = try {
+                shizukuGranter.hisenseWhitelistState()
+            } catch (_: Throwable) {
+                ShizukuGranter.HisenseWhitelistState(null, null)
+            }
+            // A newer refresh replaced this one: don't overwrite its answer with "unknown".
+            ensureActive()
+            _state.update {
+                it.copy(
+                    hisenseAutorunState = autorunState,
+                    isInHisenseFreezeWhitelist = whitelistState.isInFreezeWhitelist,
+                    isInHisenseMemoryCleanWhitelists = whitelistState.isInMemoryCleanWhitelists
+                )
+            }
         }
     }
 
