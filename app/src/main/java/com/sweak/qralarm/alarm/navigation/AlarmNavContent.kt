@@ -14,10 +14,8 @@ import com.sweak.qralarm.core.navigation.routes.AlarmRoute
 import com.sweak.qralarm.core.navigation.routes.DisableAlarmScannerRoute
 import com.sweak.qralarm.core.navigation.routes.EmergencyRoute
 import com.sweak.qralarm.core.navigation.toEntries
-import com.sweak.qralarm.eink.EInkFork
-import com.sweak.qralarm.eink.challenge.CodeChallengeScreen
 import com.sweak.qralarm.features.alarm.AlarmScreen
-import com.sweak.qralarm.features.disable_alarm_scanner.DisableAlarmScannerScreen
+import com.sweak.qralarm.eink.dismiss.DisableAlarmHost
 import com.sweak.qralarm.features.emergency.task.EmergencyScreen
 import kotlin.time.Duration.Companion.seconds
 
@@ -55,24 +53,15 @@ fun AlarmNavContent(
         }
 
         entry<DisableAlarmScannerRoute> { route ->
-            if (EInkFork.USES_CAMERA) {
-                DisableAlarmScannerScreen(
-                    idOfAlarm = route.idOfAlarm,
-                    isDisablingBeforeAlarmFired = route.isDisablingBeforeAlarmFired,
-                    onAlarmDisabled = onAlarmDisabledWithCode,
-                    onCloseClicked = onCloseClicked
-                )
-            } else {
-                CodeChallengeScreen(
-                    idOfAlarm = route.idOfAlarm,
-                    isDisablingBeforeAlarmFired = route.isDisablingBeforeAlarmFired,
-                    onAlarmDisabled = onAlarmDisabledWithCode,
-                    onCloseClicked = onCloseClicked,
-                    onEmergencyClicked = {
-                        navigator.navigate(EmergencyRoute(idOfAlarmToCancel = route.idOfAlarm))
-                    }
-                )
-            }
+            DisableAlarmHost(
+                idOfAlarm = route.idOfAlarm,
+                isDisablingBeforeAlarmFired = route.isDisablingBeforeAlarmFired,
+                onAlarmDisabled = onAlarmDisabledWithCode,
+                onCloseClicked = onCloseClicked,
+                onEmergencyClicked = {
+                    navigator.navigate(EmergencyRoute(idOfAlarmToCancel = route.idOfAlarm))
+                }
+            )
         }
 
         entry<EmergencyRoute> { route ->

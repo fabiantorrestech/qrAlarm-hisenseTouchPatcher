@@ -42,6 +42,8 @@
         android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <!-- Phone <-> Touch sync talks to the home server over the LAN. -->
+    <uses-permission android:name="android.permission.INTERNET" />
 
     <!-- The Hisense Touch Lite has no camera: the app must still install and run. -->
     <uses-feature

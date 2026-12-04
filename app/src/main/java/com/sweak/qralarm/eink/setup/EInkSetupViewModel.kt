@@ -85,7 +85,8 @@ class EInkSetupViewModel @Inject constructor(
     private val beaconScanner: BeaconScanner,
     private val headsetPlugDetector: HeadsetPlugDetector,
     private val shizukuGranter: ShizukuGranter,
-    private val alarmGuard: AlarmGuard
+    private val alarmGuard: AlarmGuard,
+    private val deviceProfile: com.sweak.qralarm.eink.DeviceProfile
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(EInkSetupState())
@@ -172,6 +173,11 @@ class EInkSetupViewModel @Inject constructor(
     }
 
     /** Creates and stores a new sheet. The screen then asks where to save the printable PDF. */
+    /** The answer to "does this device have a camera?" (first asked at first launch). */
+    fun setHasCamera(hasCamera: Boolean) {
+        viewModelScope.launch { deviceProfile.setHasCamera(hasCamera) }
+    }
+
     fun onGenerateConfirmed(onGenerated: (sheetId: String) -> Unit) {
         _state.update { it.copy(isGenerateConfirmVisible = false) }
         viewModelScope.launch {

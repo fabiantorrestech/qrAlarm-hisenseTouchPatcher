@@ -43,7 +43,7 @@ import com.sweak.qralarm.core.designsystem.theme.space
 import com.sweak.qralarm.core.ui.compose_util.OnResume
 import com.sweak.qralarm.features.onboarding.permissions.components.PermissionCard
 import com.sweak.qralarm.features.onboarding.permissions.util.PermissionsPagePermissionKey
-import com.sweak.qralarm.eink.EInkFork
+import com.sweak.qralarm.eink.LocalDeviceHasCamera
 
 @OptIn(ExperimentalPermissionsApi::class)
 @SuppressLint("BatteryLife")
@@ -74,14 +74,17 @@ fun PermissionsPage(
             }
         }
 
+    val hasCamera = LocalDeviceHasCamera.current
+
     LaunchedEffect(
         cameraPermissionState.status,
-        notificationsPermissionState.status
+        notificationsPermissionState.status,
+        hasCamera
     ) {
         viewModel.onEvent(
             PermissionsPageUserEvent.PermissionsUpdated(
                 cameraPermissionGranted =
-                    !EInkFork.USES_CAMERA || cameraPermissionState.status.isGranted,
+                    !hasCamera || cameraPermissionState.status.isGranted,
                 notificationsPermissionGranted = notificationsPermissionState.status.isGranted
             )
         )
@@ -213,7 +216,7 @@ private fun PermissionsPageContent(
         )
 
         Card(modifier = Modifier.fillMaxWidth()) {
-            if (EInkFork.USES_CAMERA) {
+            if (LocalDeviceHasCamera.current) {
                 PermissionCard(
                     icon = QRAlarmIcons.Camera,
                     iconContentDescription = stringResource(R.string.content_description_camera_icon),

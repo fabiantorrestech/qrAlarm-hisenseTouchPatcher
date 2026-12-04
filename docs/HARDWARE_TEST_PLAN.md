@@ -42,27 +42,31 @@ adb -s $TOUCH shell dumpsys alarm | grep -A3 com.sweak.qralarm.eink   # alarm re
    - Touch: Device setup → Sync → server URL → Create pairing code.
    - Phone camera app scans the QR → the app opens with a "Paired" toast.
    - Both show "✓ Server …".
-3. **Alarm link:** create a 7:00 weekday alarm on the phone. Within about 15 s it appears on the Touch. Editing it on either device changes both.
-4. **Stop with the server:**
+3. **Camera prompt:** first launch asks "Does this device have a camera?". Touch: No (suggested). Phone: Yes.
+   - Phone editor shows **Require code to stop** with QR code / Code sheet / Either one. Touch shows **Require code sheet to stop**.
+   - Generate a code sheet on the Touch, then Sync now on the phone: the phone's Device setup shows the same sheet number.
+   - Turn **Require code** off on the phone: the Touch alarm keeps it on after sync.
+4. **Alarm link:** create a 7:00 weekday alarm on the phone. Within about 15 s it appears on the Touch. Editing it on either device changes both.
+5. **Stop with the server:**
    - Set a linked alarm 2 min out and lock both devices.
    - Dismiss it on the phone (QR). The Touch stops in under 1 s and its alarm screen closes.
    - Repeat the other way round, using the code sheet on the Touch.
-5. **Snooze sync:** snoozing on one snoozes the other, and both ring again at the same time.
-6. **Bluetooth only:**
+6. **Snooze sync:** snoozing on one snoozes the other, and both ring again at the same time.
+7. **Bluetooth only:**
    - Stop the server, or turn Wi-Fi off on both devices. Repeat test 4.
    - The other device should stop in 1–5 s.
    - The Touch may not support sending Bluetooth adverts: the Sync card shows "✗ Bluetooth sending". If so, only Phone → Touch works without the server.
-7. **Failure test:** with the server off and Bluetooth off, both alarms still ring and each stops only on its own device.
-8. **Chain:** an alarm with 2 follow-ups at 3 min, stopped on the phone. Both devices ring again at +3 min and stop together, twice.
-9. **Hands-free (Touch):**
+8. **Failure test:** with the server off and Bluetooth off, both alarms still ring and each stops only on its own device.
+9. **Chain:** an alarm with 2 follow-ups at 3 min, stopped on the phone. Both devices ring again at +3 min and stop together, twice.
+10. **Hands-free (Touch):**
    - Tap Stop to open the code screen, then plug in earbuds or touch the beacon. The alarm stops and the screen closes.
    - Then the same test after tapping Back.
-10. **Do not leave / power-off guard:** Home while ringing brings the alarm back. After stopping, it must NOT come back.
-11. **Watchdog:**
+11. **Do not leave / power-off guard:** Home while ringing brings the alarm back. After stopping, it must NOT come back.
+12. **Watchdog:**
     - Force-stop the app on the Touch (`adb -s $TOUCH shell am force-stop com.sweak.qralarm.eink`) before a linked alarm.
     - Within about 90 s of the alarm time, the server beeps and its status page shows the warning.
     - Reopen the app afterwards: a force-stop cancels its alarms until it's opened.
-12. **Reboot:** reboot the Touch with an alarm set 5 min out. It still rings and still syncs.
-13. **Pro import:** export from QRAlarm Pro (Menu → Backup) and import into the phone build. Do all alarms appear?
+13. **Reboot:** reboot the Touch with an alarm set 5 min out. It still rings and still syncs.
+14. **Pro import:** export from QRAlarm Pro (Menu → Backup) and import into the phone build. Do all alarms appear?
 
 Fix anything that breaks on a branch, push, wait for CI, and re-run that check.

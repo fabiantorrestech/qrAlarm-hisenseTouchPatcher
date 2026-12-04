@@ -13,6 +13,8 @@ import com.sweak.qralarm.core.domain.alarm.SetAlarm
 import com.sweak.qralarm.core.domain.alarm.SnoozeAlarm
 import com.sweak.qralarm.core.domain.alarm.StopAlarmRinging
 import com.sweak.qralarm.eink.alarm.EInkAlarmOptions
+import com.sweak.qralarm.eink.codesheet.CodeSheet
+import com.sweak.qralarm.eink.settings.EInkSettingsRepository
 import com.sweak.qralarm.eink.ringing.EInkRingingGuard
 import dagger.Lazy
 import kotlinx.coroutines.CancellationException
@@ -27,6 +29,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -43,7 +48,9 @@ import javax.inject.Singleton
  * Keeps the phone and the Touch Lite in step:
  * - Stopping or snoozing a ring on one stops / snoozes the same ring on the other (server long
  *   poll while ringing, plus a BLE advert for when there is no network).
- * - Linked alarms share their time, days and settings (through the server).
+ * - Linked alarms share their time, days and settings (through the server). How each device
+ *   stops an alarm stays on that device (doc/adr/0002).
+ * - Both devices use the same printed code sheet; it travels encrypted (doc/adr/0003).
  *
  * Safety: a sync message can only stop or snooze a ring that is already happening here, for the
  * same alarm, started within 3 minutes of the remote one. Any failure means the alarm just rings.
@@ -62,6 +69,7 @@ class SyncCoordinator @Inject constructor(
     private val disableAlarm: DisableAlarm,
     private val deleteAlarm: DeleteAlarm,
     private val ringingGuard: EInkRingingGuard,
+    private val einkSettings: EInkSettingsRepository,
     private val clock: Clock
 ) {
     data class LocalRing(val alarmId: Long, val syncId: String?, val startedAt: Long)
@@ -114,6 +122,17 @@ class SyncCoordinator @Inject constructor(
                         linkedAlarms = state.links.size
                     )
                 }
+            }
+            launch {
+                // A newly generated code sheet goes to the other device:
+                einkSettings.codeSheet
+                    .map { it?.let(::codeSheetKey) }
+                    .distinctUntilChanged()
+                    .drop(1)
+                    .collectLatest {
+                        delay(CONFIG_DEBOUNCE_MILLIS)
+                        syncConfigQuietly()
+                    }
             }
             alarmsRepository.getAllAlarms().collectLatest {
                 delay(CONFIG_DEBOUNCE_MILLIS)
@@ -316,6 +335,7 @@ class SyncCoordinator @Inject constructor(
             }
             SyncEvent.Type.UPSERT -> applyUpsert(event)
             SyncEvent.Type.DELETE -> applyDelete(event)
+            SyncEvent.Type.CODE_SHEET -> applyCodeSheet(event)
             SyncEvent.Type.RINGING, SyncEvent.Type.SCHEDULE -> Unit
         }
     }
@@ -341,6 +361,7 @@ class SyncCoordinator @Inject constructor(
                 if (pairing.serverUrl == null) return
                 fetchOnce(pairing)
                 publishConfig(pairing)
+                publishCodeSheet(pairing)
             }
             // Keeps the server's missed-alarm watchdog current after every change:
             sendSchedule()
@@ -450,6 +471,41 @@ class SyncCoordinator @Inject constructor(
             )
         }
     }
+
+    // ---------------------------------------------------------------- code sheet
+
+    /** Sends this device's code sheet unless the other device already has it. */
+    private suspend fun publishCodeSheet(pairing: SyncPairing) {
+        val sheet = einkSettings.codeSheet.first() ?: return
+        val key = codeSheetKey(sheet)
+        if (store.get().sharedCodeSheetKey == key) return
+        val plaintext = SyncProtocol.json.encodeToString(CodeSheet.serializer(), sheet).toByteArray()
+        val event = newEvent(SyncEvent.Type.CODE_SHEET, null, null)
+            .copy(sealedCodeSheet = CodeSheetCipher.seal(pairing, plaintext))
+        server.post(pairing.serverUrl!!, SyncProtocol.seal(pairing, event))
+        store.update { it.copy(sharedCodeSheetKey = key) }
+    }
+
+    /** Keeps whichever sheet is newer, so regenerating on either device replaces it on both. */
+    private suspend fun applyCodeSheet(event: SyncEvent) {
+        val pairing = store.get().pairing ?: return
+        val sealed = event.sealedCodeSheet ?: return
+        val plaintext = CodeSheetCipher.open(pairing, sealed) ?: return
+        val remote = runCatching {
+            SyncProtocol.json.decodeFromString(CodeSheet.serializer(), plaintext.decodeToString())
+        }.getOrNull() ?: return
+        val local = einkSettings.codeSheet.first()
+        if (local != null && codeSheetKey(local) == codeSheetKey(remote)) {
+            store.update { it.copy(sharedCodeSheetKey = codeSheetKey(remote)) }
+            return
+        }
+        if (local != null && local.createdAtMillis >= remote.createdAtMillis) return
+        // Record first, so the sheet isn't sent straight back:
+        store.update { it.copy(sharedCodeSheetKey = codeSheetKey(remote)) }
+        einkSettings.setCodeSheet(remote)
+    }
+
+    private fun codeSheetKey(sheet: CodeSheet): String = "${sheet.shortId}@${sheet.createdAtMillis}"
 
     private suspend fun reschedule(alarmId: Long) {
         val alarm = alarmsRepository.getAlarm(alarmId) ?: return
@@ -589,7 +645,8 @@ class SyncCoordinator @Inject constructor(
         customRingtoneUriString = null,
         alarmVolumeMode = Alarm.AlarmVolumeMode.System,
         areVibrationsEnabled = true,
-        isUsingCode = config.usesCode,
+        // How to stop it is this device's choice (doc/adr/0002): start strict.
+        isUsingCode = true,
         assignedCode = null,
         isOpenCodeLinkEnabled = false,
         cancelLockDurationInMinutes = DEFAULT_CANCEL_LOCK_DURATION_IN_MINUTES,
@@ -618,7 +675,6 @@ fun Alarm.toSyncedConfig(): SyncedAlarmConfig = SyncedAlarmConfig(
         ?.map { it.value }?.distinct()?.sorted() ?: emptyList(),
     enabled = isAlarmEnabled,
     label = alarmLabel,
-    usesCode = isUsingCode,
     emergency = isEmergencyTaskEnabled,
     snoozes = snoozeConfig.snoozeMode.numberOfSnoozes,
     snoozeMinutes = snoozeConfig.snoozeMode.snoozeDurationInMinutes,
@@ -630,7 +686,10 @@ fun Alarm.toSyncedConfig(): SyncedAlarmConfig = SyncedAlarmConfig(
     keepRingerOn = einkOptions.isKeepRingerOnEnabled
 )
 
-/** Applies the shared part; ringtone, volume, codes and beacon / earbud ticks stay as they are. */
+/**
+ * Applies the shared part; ringtone, volume, codes, "require code", the dismiss method and the
+ * beacon / earbud ticks stay as they are (doc/adr/0002).
+ */
 fun Alarm.withSyncedConfig(config: SyncedAlarmConfig): Alarm = copy(
     alarmHourOfDay = config.hour,
     alarmMinute = config.minute,
@@ -641,7 +700,6 @@ fun Alarm.withSyncedConfig(config: SyncedAlarmConfig): Alarm = copy(
     },
     isAlarmEnabled = config.enabled,
     alarmLabel = config.label,
-    isUsingCode = config.usesCode,
     isEmergencyTaskEnabled = config.emergency,
     snoozeConfig = snoozeConfig.copy(
         snoozeMode = Alarm.SnoozeMode(config.snoozes, config.snoozeMinutes),

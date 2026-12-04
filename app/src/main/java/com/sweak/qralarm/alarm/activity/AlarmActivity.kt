@@ -29,6 +29,8 @@ import com.sweak.qralarm.core.domain.user.model.Theme
 import com.sweak.qralarm.core.navigation.Navigator
 import com.sweak.qralarm.core.navigation.rememberNavigationState
 import com.sweak.qralarm.core.navigation.routes.AlarmRoute
+import com.sweak.qralarm.eink.DeviceProfile
+import com.sweak.qralarm.eink.LocalDeviceHasCamera
 import com.sweak.qralarm.eink.alarm.EInkAlarmOptions
 import com.sweak.qralarm.eink.disarm.HandsFreeDisarmRunner
 import com.sweak.qralarm.eink.ringing.EInkRingingGuard
@@ -67,6 +69,9 @@ class AlarmActivity : FragmentActivity() {
     @Inject
     lateinit var eInkRingingGuard: EInkRingingGuard
 
+    @Inject
+    lateinit var deviceProfile: DeviceProfile
+
     private var alarmId: Long = 0L
     private var isLaunchedFromMainActivity: Boolean = false
     private var isAlarmFinishing: Boolean = false
@@ -87,9 +92,13 @@ class AlarmActivity : FragmentActivity() {
 
         setContent {
             val theme by userDataRepository.theme.collectAsStateWithLifecycle(Theme.Default)
+            val hasCamera by deviceProfile.hasCamera.collectAsStateWithLifecycle()
 
             QRAlarmTheme(theme = theme) {
-              CompositionLocalProvider(LocalHandsFreeHint provides handsFreeHint) {
+              CompositionLocalProvider(
+                  LocalHandsFreeHint provides handsFreeHint,
+                  LocalDeviceHasCamera provides hasCamera
+              ) {
                 val startRoute = AlarmRoute(idOfAlarm = alarmId)
                 val navigationState = rememberNavigationState(
                     startRoute = startRoute,

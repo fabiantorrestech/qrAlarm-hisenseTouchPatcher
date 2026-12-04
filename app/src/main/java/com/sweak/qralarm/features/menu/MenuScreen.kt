@@ -34,6 +34,7 @@ import com.sweak.qralarm.core.designsystem.theme.Jacarta
 import com.sweak.qralarm.core.designsystem.theme.QRAlarmTheme
 import com.sweak.qralarm.core.designsystem.theme.isQRAlarmTheme
 import com.sweak.qralarm.eink.EInkFork
+import com.sweak.qralarm.eink.LocalDeviceHasCamera
 import com.sweak.qralarm.features.menu.components.MenuEntry
 
 @Composable
@@ -165,7 +166,7 @@ fun MenuScreenContent(
                 )
 
                 // QR codes need a camera, which the Hisense Touch Lite doesn't have:
-                if (EInkFork.USES_CAMERA) {
+                if (LocalDeviceHasCamera.current) {
                     MenuEntry(
                         title = stringResource(R.string.codes_management),
                         onClick = { onEvent(MenuScreenUserEvent.OnCodesManagementClicked) }

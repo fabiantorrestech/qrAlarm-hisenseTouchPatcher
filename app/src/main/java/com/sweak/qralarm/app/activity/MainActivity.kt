@@ -5,6 +5,7 @@ import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
@@ -19,6 +20,8 @@ import com.sweak.qralarm.core.navigation.routes.HomeRoute
 import com.sweak.qralarm.core.navigation.routes.OnboardingRoute
 import com.sweak.qralarm.core.ui.components.WhatsNewDialog
 import com.sweak.qralarm.core.ui.compose_util.ObserveAsEvents
+import com.sweak.qralarm.eink.DeviceCameraQuestionDialog
+import com.sweak.qralarm.eink.LocalDeviceHasCamera
 import dagger.hilt.android.AndroidEntryPoint
 
 @AndroidEntryPoint
@@ -77,6 +80,7 @@ class MainActivity : FragmentActivity() {
                 )
 
                 QRAlarmTheme(theme = state.theme) {
+                  CompositionLocalProvider(LocalDeviceHasCamera provides state.hasCamera) {
                     MainNavContent(
                         navigationState = navigationState,
                         navigator = navigator,
@@ -85,13 +89,23 @@ class MainActivity : FragmentActivity() {
                         }
                     )
 
-                    if (state.isWhatsNewDialogVisible) {
+                    if (state.isCameraQuestionVisible) {
+                        // Asked before anything else: onboarding's permission page depends on it.
+                        DeviceCameraQuestionDialog(
+                            onAnswered = { hasCamera ->
+                                viewModel.onEvent(
+                                    MainActivityUserEvent.OnCameraQuestionAnswered(hasCamera)
+                                )
+                            }
+                        )
+                    } else if (state.isWhatsNewDialogVisible) {
                         WhatsNewDialog(
                             onDismissRequest = {
                                 viewModel.onEvent(MainActivityUserEvent.OnWhatsNewDialogDismissed)
                             }
                         )
                     }
+                  }
                 }
             }
         }

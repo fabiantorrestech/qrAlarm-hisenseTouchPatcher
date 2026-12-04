@@ -44,6 +44,13 @@ class EInkSettingsRepository @Inject constructor(
         }
     }
 
+    /** Whether this device scans QR codes with a camera. Null until the user has answered. */
+    val hasCameraAnswer: Flow<Boolean?> = dataStore.data.map { it[HAS_CAMERA] }
+
+    suspend fun setHasCamera(hasCamera: Boolean) {
+        dataStore.edit { it[HAS_CAMERA] = hasCamera }
+    }
+
     suspend fun getRecentCells(): List<String> =
         dataStore.data.first()[RECENT_CELLS]
             ?.split(',')
@@ -125,6 +132,7 @@ class EInkSettingsRepository @Inject constructor(
     companion object {
         private val CHAIN_PROGRESS = stringPreferencesKey("einkChainProgress")
         private val CODE_SHEET = stringPreferencesKey("einkCodeSheet")
+        private val HAS_CAMERA = booleanPreferencesKey("einkHasCamera")
         private val RECENT_CELLS = stringPreferencesKey("einkRecentCells")
         private val BEACON_CONFIG = stringPreferencesKey("einkBeaconConfig")
         private val BEACON_DISARM_ENABLED = booleanPreferencesKey("einkBeaconDisarmEnabled")

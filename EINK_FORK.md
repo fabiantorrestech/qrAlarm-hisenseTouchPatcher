@@ -11,7 +11,12 @@ This is a fork of [QRAlarm](https://github.com/sweakpl/qralarm-android) (GPL-3.0
 
 The beacon and headphone methods work hands-free: while a code-protected alarm rings, you don't have to tap **Stop** first.
 
-**Per alarm:** with **Require code sheet to stop** on, tick which extra methods count for that alarm (beacon, earbuds). The code sheet always works. Emergency is set under **Advanced settings**.
+**Camera or not:** on first launch the app asks whether this device has a camera you use to scan QR codes (the e-ink build suggests **No**). Change it later in **Menu → Device setup → This device**.
+
+**Per alarm:**
+- **No camera** (Touch Lite): with **Require code sheet to stop** on, tick which extra methods count for that alarm (beacon, earbuds). The code sheet always works.
+- **Camera** (phone): with **Require code to stop** on, pick **QR code**, **Code sheet** or **Either one**. A code-sheet alarm asks for the QR code until this device has a sheet.
+- Emergency is set under **Advanced settings**.
 
 **Special settings** (alarm editor → **Special settings**). These are this fork's own versions of the QRAlarm Pro features; Pro itself is closed source:
 | Setting | What it does | Needs |
@@ -46,7 +51,9 @@ To move alarms over from QRAlarm Pro, use **Menu → Backup** in Pro to export, 
 
 ## Phone <-> Touch sync
 
-Stop or snooze an alarm on one device and the same ring stops or snoozes on the other. Alarm times, days and settings are shared too. Ringtone, volume, QR codes and the beacon / earbud ticks stay per device.
+Stop or snooze an alarm on one device and the same ring stops or snoozes on the other. Alarm times, days and settings are shared too. Ringtone, volume, QR codes, **Require code** on/off, the dismiss method (QR / code sheet / either) and the beacon / earbud ticks stay per device ([ADR 2](doc/adr/0002-keep-dismiss-criteria-per-device.md)).
+
+Both devices use **one printed code sheet**. A sheet made on either device is sent to the other, encrypted, through the home server, and replaces the old one there ([ADR 3](doc/adr/0003-share-the-code-sheet-encrypted-through-the-sync-server.md)). Without a home server, each device needs its own sheet.
 
 | Path | Speed | Needs |
 |---|---|---|
@@ -146,6 +153,7 @@ To build locally, create `keystore.properties` (`storeFile`, `storePassword`, `k
 | Beacon scanning and calibration math | `app/src/main/java/com/sweak/qralarm/eink/beacon/` |
 | Headphone plug detection | `app/src/main/java/com/sweak/qralarm/eink/headset/` |
 | Hands-free disarm (used by `AlarmActivity`) | `app/src/main/java/com/sweak/qralarm/eink/disarm/` |
+| Camera answer, QR / sheet / either routing | `app/src/main/java/com/sweak/qralarm/eink/DeviceProfile.kt`, `.../eink/dismiss/` |
 | Shizuku shell service and grants | `app/src/main/java/com/sweak/qralarm/eink/shizuku/` |
 | Guard service and health worker | `app/src/main/java/com/sweak/qralarm/eink/guard/` |
 | Setup screen | `app/src/main/java/com/sweak/qralarm/eink/setup/` |
@@ -157,7 +165,7 @@ To build locally, create `keystore.properties` (`storeFile`, `storePassword`, `k
 | Phone <-> Touch sync (protocol, BLE, server client, setup card) | `app/src/main/java/com/sweak/qralarm/sync/` |
 | Home sync server (Go) | `server/` |
 
-Upstream files were changed as little as possible: `EInkFork.USES_CAMERA` (per build) gates the camera paths, so upstream updates should still merge cleanly.
+Upstream files were changed as little as possible: `DeviceProfile` (the first-run camera answer, defaulting to `EInkFork.USES_CAMERA` per build) gates the camera paths, so upstream updates should still merge cleanly. Design decisions are recorded in `doc/adr/`.
 
 ## License
 

@@ -42,6 +42,10 @@ class EInkAlarmEditorViewModel @Inject constructor(
         .map { it != null }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
 
+    val hasCodeSheet: StateFlow<Boolean> = settings.codeSheet
+        .map { it != null }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
     private val _deviceState = MutableStateFlow(DeviceState())
     val deviceState = _deviceState.asStateFlow()
 

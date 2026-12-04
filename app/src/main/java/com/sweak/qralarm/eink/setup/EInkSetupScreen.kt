@@ -47,6 +47,7 @@ import com.sweak.qralarm.core.designsystem.icon.QRAlarmIcons
 import com.sweak.qralarm.core.ui.compose_util.OnResume
 import com.sweak.qralarm.eink.shizuku.ShizukuGranter
 import com.sweak.qralarm.sync.SyncSetupSection
+import com.sweak.qralarm.eink.LocalDeviceHasCamera
 
 @SuppressLint("BatteryLife")
 @OptIn(ExperimentalMaterial3Api::class)
@@ -105,6 +106,26 @@ fun EInkSetupScreen(
                 .verticalScroll(rememberScrollState())
                 .padding(16.dp)
         ) {
+            // ---------------- Camera or not ----------------
+            val hasCamera = LocalDeviceHasCamera.current
+            SetupCard(title = "This device") {
+                Text(
+                    if (hasCamera) {
+                        "Has a camera: each alarm that requires a code can be stopped with a " +
+                                "QR code, the code sheet or either."
+                    } else {
+                        "No camera: alarms that require a code are stopped with the code " +
+                                "sheet, a beacon or wired earbuds."
+                    }
+                )
+                OutlinedButton(
+                    onClick = { viewModel.setHasCamera(!hasCamera) },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(if (hasCamera) "This device has no camera" else "This device has a camera")
+                }
+            }
+
             // ---------------- Phone <-> Touch sync ----------------
             SyncSetupSection()
 
@@ -115,10 +136,14 @@ fun EInkSetupScreen(
                             "(like \"C14\") of a printed 4 x 4 in sheet with 80 codes."
                 )
                 Text(
-                    text = if (state.sheetId != null) {
-                        "Active sheet: #${state.sheetId} (created ${state.sheetCreatedText})"
-                    } else {
-                        "No sheet yet. Alarms can be stopped without a code until you make one."
+                    text = when {
+                        state.sheetId != null ->
+                            "Active sheet: #${state.sheetId} (created ${state.sheetCreatedText})"
+                        hasCamera ->
+                            "No sheet yet. Alarms set to the code sheet ask for the QR code " +
+                                    "until you make one or the paired device sends its sheet."
+                        else ->
+                            "No sheet yet. Alarms can be stopped without a code until you make one."
                     },
                     fontWeight = FontWeight.Bold
                 )
@@ -127,6 +152,10 @@ fun EInkSetupScreen(
                             "yourself. Print the PDF, cut it out, keep it in another room, and " +
                             "delete the file from this device afterwards.",
                     fontWeight = FontWeight.Bold
+                )
+                Text(
+                    "Paired devices share one sheet: it's sent encrypted through the home " +
+                            "server, and a new sheet made on either device replaces it on both."
                 )
                 Button(onClick = viewModel::onGenerateClicked, modifier = Modifier.fillMaxWidth()) {
                     Text(if (state.sheetId == null) "Generate code sheet" else "Generate a new sheet")
@@ -373,7 +402,11 @@ fun EInkSetupScreen(
             title = { Text(if (state.sheetId == null) "Generate code sheet?" else "Replace sheet #${state.sheetId}?") },
             text = {
                 Text(
-                    (if (state.sheetId != null) "Your current printout will stop working. " else "") +
+                    (if (state.sheetId != null) {
+                        "Your current printout will stop working, on the paired device too. "
+                    } else {
+                        ""
+                    }) +
                             "Next you'll choose where to save the printable PDF. Print it at " +
                             "100% scale and don't keep photos or screenshots of it."
                 )

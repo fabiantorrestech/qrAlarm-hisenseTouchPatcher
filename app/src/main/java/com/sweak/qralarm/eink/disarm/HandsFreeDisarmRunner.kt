@@ -30,7 +30,8 @@ class HandsFreeDisarmRunner @Inject constructor(
     private val alarmsRepository: AlarmsRepository,
     private val dismissAlarm: DismissAlarm,
     private val stopAlarmRinging: StopAlarmRinging,
-    private val ringingGuard: EInkRingingGuard
+    private val ringingGuard: EInkRingingGuard,
+    private val deviceProfile: com.sweak.qralarm.eink.DeviceProfile
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var job: Job? = null
@@ -50,6 +51,10 @@ class HandsFreeDisarmRunner @Inject constructor(
         val options = alarm.einkOptions
 
         job = scope.launch {
+            // Beacon / earbuds are the no-camera methods; with a camera the editor doesn't offer
+            // them, so they never stop an alarm there.
+            if (deviceProfile.currentHasCamera()) return@launch
+
             val methods = handsFreeDisarm.availableMethods(options)
             _hint.value = HandsFreeDisarm.hintFor(methods)?.let { HandsFreeHint(alarmId, it) }
 

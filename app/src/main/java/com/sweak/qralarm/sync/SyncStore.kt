@@ -29,7 +29,9 @@ data class SyncState(
     val recentEventIds: List<String> = emptyList(),
     val lastServerContactAt: Long? = null,
     val lastServerError: String? = null,
-    val lastRemoteEventAt: Long? = null
+    val lastRemoteEventAt: Long? = null,
+    /** [codeSheetKey] of the code sheet last sent to or received from the other device. */
+    val sharedCodeSheetKey: String? = null
 ) {
     val pairing: SyncPairing? get() = pairingUri?.let { SyncPairing.parse(it) }
 }

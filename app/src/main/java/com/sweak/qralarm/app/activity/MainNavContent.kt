@@ -29,8 +29,6 @@ import com.sweak.qralarm.core.navigation.routes.QRAlarmProRoute
 import com.sweak.qralarm.core.navigation.routes.SpecialAlarmSettingsRoute
 import com.sweak.qralarm.core.navigation.routes.ThemeRoute
 import com.sweak.qralarm.core.navigation.toEntries
-import com.sweak.qralarm.eink.EInkFork
-import com.sweak.qralarm.eink.challenge.CodeChallengeScreen
 import com.sweak.qralarm.eink.setup.EInkSetupScreen
 import com.sweak.qralarm.features.add_edit_alarm.AddEditAlarmFlowViewModel
 import com.sweak.qralarm.features.add_edit_alarm.destinations.add_edit.AddEditAlarmScreen
@@ -42,7 +40,7 @@ import com.sweak.qralarm.features.add_edit_alarm.destinations.special.SpecialAla
 import com.sweak.qralarm.features.backup.BackupScreen
 import com.sweak.qralarm.features.codes_management.CodesManagementScreen
 import com.sweak.qralarm.features.custom_code_scanner.CustomCodeScannerScreen
-import com.sweak.qralarm.features.disable_alarm_scanner.DisableAlarmScannerScreen
+import com.sweak.qralarm.eink.dismiss.DisableAlarmHost
 import com.sweak.qralarm.features.emergency.settings.EmergencySettingsScreen
 import com.sweak.qralarm.features.emergency.task.EmergencyScreen
 import com.sweak.qralarm.features.home.HomeScreen
@@ -161,21 +159,12 @@ fun MainNavContent(
         }
 
         entry<DisableAlarmScannerRoute> { route ->
-            if (EInkFork.USES_CAMERA) {
-                DisableAlarmScannerScreen(
-                    idOfAlarm = route.idOfAlarm,
-                    isDisablingBeforeAlarmFired = route.isDisablingBeforeAlarmFired,
-                    onAlarmDisabled = { _ -> navigator.goBack() },
-                    onCloseClicked = { navigator.goBack() }
-                )
-            } else {
-                CodeChallengeScreen(
-                    idOfAlarm = route.idOfAlarm,
-                    isDisablingBeforeAlarmFired = route.isDisablingBeforeAlarmFired,
-                    onAlarmDisabled = { _ -> navigator.goBack() },
-                    onCloseClicked = { navigator.goBack() }
-                )
-            }
+            DisableAlarmHost(
+                idOfAlarm = route.idOfAlarm,
+                isDisablingBeforeAlarmFired = route.isDisablingBeforeAlarmFired,
+                onAlarmDisabled = { _ -> navigator.goBack() },
+                onCloseClicked = { navigator.goBack() }
+            )
         }
 
         entry<EInkSetupRoute> {

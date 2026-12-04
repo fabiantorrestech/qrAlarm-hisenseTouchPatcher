@@ -11,6 +11,7 @@ import com.sweak.qralarm.core.domain.user.EMERGENCY_DEFAULT_REQUIRED_MATCHES
 import com.sweak.qralarm.core.domain.user.ShouldShowWhatsNew
 import com.sweak.qralarm.core.domain.user.UserDataRepository
 import com.sweak.qralarm.core.domain.user.WHATS_NEW_VERSION_CODE
+import com.sweak.qralarm.eink.DeviceProfile
 import com.sweak.qralarm.features.emergency.settings.util.EMERGENCY_AVAILABLE_REQUIRED_MATCHES
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
@@ -31,7 +32,8 @@ class MainViewModel @Inject constructor(
     private val codesRepository: CodesRepository,
     private val rescheduleAlarms: RescheduleAlarms,
     private val shouldShowWhatsNew: ShouldShowWhatsNew,
-    private val migrateCustomRingtonesToDeviceProtectedStorage: MigrateCustomRingtonesToDeviceProtectedStorage
+    private val migrateCustomRingtonesToDeviceProtectedStorage: MigrateCustomRingtonesToDeviceProtectedStorage,
+    private val deviceProfile: DeviceProfile
 ) : ViewModel() {
 
     private var _state = MutableStateFlow(MainActivityState())
@@ -58,6 +60,18 @@ class MainViewModel @Inject constructor(
                     isIntroductionFinished = isIntroductionFinished,
                     isWhatsNewDialogVisible = isWhatsNewDialogVisible
                 )
+            }
+        }
+
+        // E-ink fork: ask once whether this device has a camera (decides QR vs code sheet).
+        viewModelScope.launch {
+            deviceProfile.hasCameraAnswer.collect { answer ->
+                _state.update { currentState ->
+                    currentState.copy(
+                        isCameraQuestionVisible = answer == null,
+                        hasCamera = answer ?: currentState.hasCamera
+                    )
+                }
             }
         }
 
@@ -121,6 +135,10 @@ class MainViewModel @Inject constructor(
             is MainActivityUserEvent.OnWhatsNewDialogDismissed -> viewModelScope.launch {
                 userDataRepository.setWhatsNewLastShownVersionCode(WHATS_NEW_VERSION_CODE)
                 _state.update { it.copy(isWhatsNewDialogVisible = false) }
+            }
+
+            is MainActivityUserEvent.OnCameraQuestionAnswered -> viewModelScope.launch {
+                deviceProfile.setHasCamera(event.hasCamera)
             }
         }
     }

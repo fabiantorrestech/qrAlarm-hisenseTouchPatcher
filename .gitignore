@@ -14,3 +14,5 @@ local.properties
 qralarm-keystore.jks
 keystore.properties
 *.stackdump
+# Agent handoff notes (never committed)
+/handoffContext/

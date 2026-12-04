@@ -7,12 +7,16 @@ import kotlinx.serialization.json.Json
  * E-ink fork: per-alarm settings that upstream QRAlarm doesn't have. Stored as one JSON column
  * (`alarm.einkOptionsJson`) so new options never need another database migration.
  *
- * The code sheet is always accepted when an alarm requires a code; these flags only add methods.
+ * On a device without a camera the code sheet is always accepted when an alarm requires a code;
+ * the beacon / earbud flags only add methods. On a device with a camera [dismissMethod] picks
+ * QR code, code sheet or either. [dismissMethod] and the beacon / earbud flags stay on this
+ * device: sync never sends them (doc/adr/0002).
  */
 @Serializable
 data class EInkAlarmOptions(
     val isBeaconDisarmEnabled: Boolean = true,
     val isHeadphoneDisarmEnabled: Boolean = false,
+    val dismissMethod: DismissMethod = DismissMethod.QR,
     val isDoNotLeaveEnabled: Boolean = false,
     val isPowerOffGuardEnabled: Boolean = false,
     val isBlockVolumeDownEnabled: Boolean = false,
@@ -44,4 +48,16 @@ data class EInkAlarmOptions(
             }
         }
     }
+}
+
+/** How an alarm that requires a code is stopped on a device with a camera. */
+@Serializable
+enum class DismissMethod {
+    QR,
+    CODE_SHEET,
+    /** The QR code or the code sheet, whichever is at hand. */
+    EITHER;
+
+    val acceptsQr: Boolean get() = this == QR || this == EITHER
+    val acceptsCodeSheet: Boolean get() = this == CODE_SHEET || this == EITHER
 }

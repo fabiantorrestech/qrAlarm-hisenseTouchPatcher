@@ -10,7 +10,9 @@ import java.net.URLEncoder
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Base64
+import javax.crypto.Cipher
 import javax.crypto.Mac
+import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 import kotlin.math.abs
 
@@ -91,7 +93,48 @@ object SyncCrypto {
     fun sameMac(a: ByteArray, b: ByteArray): Boolean = MessageDigest.isEqual(a, b)
 }
 
-/** The parts of an alarm that are kept the same on both devices. Ringtone, volume, codes stay local. */
+/**
+ * Encrypts the shared code sheet for the `code_sheet` event (doc/adr/0003). Signatures keep sync
+ * messages authentic, but the server can read them; the sheet's codes must stay secret, so they
+ * travel encrypted with AES-256-GCM under a key derived from the pairing key.
+ */
+object CodeSheetCipher {
+    private const val NONCE_BYTES = 12
+    private const val TAG_BITS = 128
+
+    private fun key(pairing: SyncPairing): SecretKeySpec =
+        SecretKeySpec(SyncCrypto.hmac(pairing.key, "qralarmsync/code-sheet".toByteArray()), "AES")
+
+    /** Returns base64url(nonce || ciphertext). */
+    fun seal(pairing: SyncPairing, plaintext: ByteArray): String {
+        val nonce = SyncCrypto.randomBytes(NONCE_BYTES)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply {
+            init(Cipher.ENCRYPT_MODE, key(pairing), GCMParameterSpec(TAG_BITS, nonce))
+            updateAAD(pairing.groupId.toByteArray())
+        }
+        return SyncCrypto.b64(nonce + cipher.doFinal(plaintext))
+    }
+
+    /** Null if [sealed] wasn't made with this pairing or was changed on the way. */
+    fun open(pairing: SyncPairing, sealed: String): ByteArray? = runCatching {
+        val bytes = SyncCrypto.unb64(sealed)
+        if (bytes.size <= NONCE_BYTES) return null
+        Cipher.getInstance("AES/GCM/NoPadding").run {
+            init(
+                Cipher.DECRYPT_MODE,
+                key(pairing),
+                GCMParameterSpec(TAG_BITS, bytes, 0, NONCE_BYTES)
+            )
+            updateAAD(pairing.groupId.toByteArray())
+            doFinal(bytes, NONCE_BYTES, bytes.size - NONCE_BYTES)
+        }
+    }.getOrNull()
+}
+
+/**
+ * The parts of an alarm that are kept the same on both devices. Ringtone, volume, codes and how
+ * the alarm is stopped (require code, QR / code sheet, beacon / earbuds) stay local.
+ */
 @Serializable
 data class SyncedAlarmConfig(
     val hour: Int,
@@ -100,6 +143,10 @@ data class SyncedAlarmConfig(
     val days: List<Int> = emptyList(),
     val enabled: Boolean = true,
     val label: String? = null,
+    /**
+     * Per device since doc/adr/0002: never applied, and always sent as the default (so it is left
+     * out of the JSON and of [fingerprint]). Kept so older builds still decode these messages.
+     */
     val usesCode: Boolean = true,
     val emergency: Boolean = true,
     val snoozes: Int = 3,
@@ -115,9 +162,13 @@ data class SyncedAlarmConfig(
     fun sameSlot(other: SyncedAlarmConfig): Boolean =
         hour == other.hour && minute == other.minute && days.sorted() == other.days.sorted()
 
+    /** Identifies the shared settings; ignores [usesCode], which is per device (doc/adr/0002). */
     fun fingerprint(): String =
-        SyncCrypto.b64(SyncCrypto.sha256(SyncProtocol.json.encodeToString(serializer(), this).toByteArray()))
-            .take(16)
+        SyncCrypto.b64(
+            SyncCrypto.sha256(
+                SyncProtocol.json.encodeToString(serializer(), copy(usesCode = true)).toByteArray()
+            )
+        ).take(16)
 }
 
 @Serializable
@@ -140,6 +191,8 @@ data class SyncEvent(
     val editedAt: Long? = null,
     /** For SCHEDULE: the sender's next rings, for the server's missed-alarm watchdog. */
     val schedule: List<ScheduledRing>? = null,
+    /** For CODE_SHEET: the sheet JSON, encrypted with [CodeSheetCipher]. */
+    val sealedCodeSheet: String? = null,
     val sentAt: Long
 ) {
     @Serializable
@@ -149,7 +202,8 @@ data class SyncEvent(
         @SerialName("ringing") RINGING,
         @SerialName("upsert") UPSERT,
         @SerialName("delete") DELETE,
-        @SerialName("schedule") SCHEDULE
+        @SerialName("schedule") SCHEDULE,
+        @SerialName("code_sheet") CODE_SHEET
     }
 
     val isRingEvent: Boolean get() = type == Type.DISMISSED || type == Type.SNOOZED

@@ -99,7 +99,8 @@ import com.sweak.qralarm.features.add_edit_alarm.destinations.add_edit.component
 import com.sweak.qralarm.features.add_edit_alarm.model.AlarmDraft
 import com.sweak.qralarm.features.alarm.components.TimeTickReceiver
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
-import com.sweak.qralarm.eink.EInkFork
+import com.sweak.qralarm.eink.LocalDeviceHasCamera
+import com.sweak.qralarm.eink.alarm.DismissMethodSection
 import com.sweak.qralarm.eink.alarm.EInkAlarmEditorViewModel
 import com.sweak.qralarm.eink.alarm.EInkDisarmMethodsSection
 import kotlinx.coroutines.Dispatchers
@@ -123,6 +124,7 @@ fun AddEditAlarmScreen(
     val addEditAlarmScreenState by addEditAlarmViewModel.state.collectAsStateWithLifecycle()
     val eInkAlarmEditorViewModel = hiltViewModel<EInkAlarmEditorViewModel>()
     val isBeaconPaired by eInkAlarmEditorViewModel.isBeaconPaired.collectAsStateWithLifecycle()
+    val hasCodeSheet by eInkAlarmEditorViewModel.hasCodeSheet.collectAsStateWithLifecycle()
 
     val audioPickerLauncher = rememberLauncherForActivityResult(
         contract = object : ActivityResultContracts.GetContent() {
@@ -270,6 +272,7 @@ fun AddEditAlarmScreen(
     AddEditAlarmScreenContent(
         state = addEditAlarmScreenState,
         isBeaconPaired = isBeaconPaired,
+        hasCodeSheet = hasCodeSheet,
         onEvent = { event ->
             when (event) {
                 is AddEditAlarmScreenUserEvent.ConfirmDiscardAlarmChanges -> onCancelClicked()
@@ -365,8 +368,12 @@ fun AddEditAlarmScreen(
 private fun AddEditAlarmScreenContent(
     state: AddEditAlarmState,
     isBeaconPaired: Boolean = false,
+    hasCodeSheet: Boolean = false,
     onEvent: (AddEditAlarmScreenUserEvent) -> Unit
 ) {
+    // E-ink fork: no camera -> code sheet (+ beacon / earbuds); camera -> QR, sheet or either.
+    val hasCamera = LocalDeviceHasCamera.current
+
     Scaffold(
         topBar = {
             CenterAlignedTopAppBar(
@@ -595,13 +602,17 @@ private fun AddEditAlarmScreenContent(
                                     AddEditAlarmScreenUserEvent.CodeEnabledChanged(isEnabled = it)
                                 )
                             },
-                            title = stringResource(R.string.use_qr_bar_code),
+                            title = if (hasCamera) {
+                                stringResource(R.string.require_code_to_stop)
+                            } else {
+                                stringResource(R.string.use_qr_bar_code)
+                            },
                             compactHeight = true
                         )
 
                         // E-ink fork: no camera, so no QR codes to assign. Choose per alarm how it
                         // can be stopped; the printed code sheet always works.
-                        if (!EInkFork.USES_CAMERA && state.draft.isCodeEnabled) {
+                        if (!hasCamera && state.draft.isCodeEnabled) {
                             EInkDisarmMethodsSection(
                                 options = state.draft.einkOptions,
                                 isBeaconPaired = isBeaconPaired,
@@ -624,9 +635,29 @@ private fun AddEditAlarmScreenContent(
                         }
 
                         AnimatedVisibility(
-                            visible = state.draft.isCodeEnabled && EInkFork.USES_CAMERA
+                            visible = state.draft.isCodeEnabled && hasCamera
                         ) {
                             Column {
+                                HorizontalDivider(
+                                    thickness = 1.dp,
+                                    color = LocalContentColor.current,
+                                    modifier = Modifier.padding(horizontal = MaterialTheme.space.medium)
+                                )
+
+                                val dismissMethod = state.draft.einkOptions.dismissMethod
+
+                                DismissMethodSection(
+                                    method = dismissMethod,
+                                    hasCodeSheet = hasCodeSheet,
+                                    onMethodChanged = { method ->
+                                        onEvent(
+                                            AddEditAlarmScreenUserEvent.EInkOptionsChanged { options ->
+                                                options.copy(dismissMethod = method)
+                                            }
+                                        )
+                                    }
+                                )
+
                                 HorizontalDivider(
                                     thickness = 1.dp,
                                     color = LocalContentColor.current,
@@ -639,6 +670,8 @@ private fun AddEditAlarmScreenContent(
                                     label = "Code assigning animation"
                                 ) { isAnyCodeAssigned ->
                                     Column {
+                                        // QR code assignment: only when a QR code can stop it.
+                                        if (dismissMethod.acceptsQr) {
                                         if (isAnyCodeAssigned) {
                                             Row(
                                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -886,6 +919,7 @@ private fun AddEditAlarmScreenContent(
                                             modifier = Modifier
                                                 .padding(horizontal = MaterialTheme.space.medium)
                                         )
+                                        }
 
                                         SimpleSetting(
                                             onClick = {
@@ -903,6 +937,7 @@ private fun AddEditAlarmScreenContent(
                                             )
                                         )
 
+                                        if (dismissMethod.acceptsQr) {
                                         HorizontalDivider(
                                             thickness = 1.dp,
                                             color = LocalContentColor.current,
@@ -919,6 +954,7 @@ private fun AddEditAlarmScreenContent(
                                             },
                                             title = stringResource(R.string.dont_have_code)
                                         )
+                                        }
                                     }
                                 }
                             }

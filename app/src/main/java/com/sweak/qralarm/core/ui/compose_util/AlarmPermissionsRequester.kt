@@ -21,20 +21,21 @@ import com.google.accompanist.permissions.rememberPermissionState
 import com.google.accompanist.permissions.shouldShowRationale
 import com.sweak.qralarm.R
 import com.sweak.qralarm.core.ui.model.AlarmPermission
-import com.sweak.qralarm.eink.EInkFork
+import com.sweak.qralarm.eink.LocalDeviceHasCamera
 
 @OptIn(ExperimentalPermissionsApi::class)
 @Stable
 class AlarmPermissionsRequester internal constructor(
     private val context: Context,
     private val cameraPermissionState: PermissionState,
+    private val hasCamera: Boolean,
     private val notificationsPermissionState: PermissionState?,
     private val onCameraRationaleRequired: State<() -> Unit>,
     private val onNotificationsRationaleRequired: State<(() -> Unit)?>
 ) {
-    // The e-ink fork never uses the camera (the device has none), so it never blocks on it:
+    // E-ink fork: a device without a camera (see DeviceProfile) never blocks on it:
     val isCameraPermissionGranted: Boolean
-        get() = !EInkFork.USES_CAMERA || cameraPermissionState.status.isGranted
+        get() = !hasCamera || cameraPermissionState.status.isGranted
 
     val isNotificationsPermissionGranted: Boolean
         get() = notificationsPermissionState?.status?.isGranted ?: true
@@ -102,6 +103,7 @@ fun rememberAlarmPermissionsRequester(
     onNotificationsRationaleRequired: (() -> Unit)? = null
 ): AlarmPermissionsRequester {
     val context = LocalContext.current
+    val hasCamera = LocalDeviceHasCamera.current
     val cameraPermissionState = rememberPermissionState(Manifest.permission.CAMERA)
     val notificationsPermissionState =
         if (onNotificationsRationaleRequired != null &&
@@ -115,10 +117,11 @@ fun rememberAlarmPermissionsRequester(
     val currentOnNotificationsRationaleRequired =
         rememberUpdatedState(onNotificationsRationaleRequired)
 
-    return remember(context, cameraPermissionState, notificationsPermissionState) {
+    return remember(context, cameraPermissionState, hasCamera, notificationsPermissionState) {
         AlarmPermissionsRequester(
             context = context,
             cameraPermissionState = cameraPermissionState,
+            hasCamera = hasCamera,
             notificationsPermissionState = notificationsPermissionState,
             onCameraRationaleRequired = currentOnCameraRationaleRequired,
             onNotificationsRationaleRequired = currentOnNotificationsRationaleRequired

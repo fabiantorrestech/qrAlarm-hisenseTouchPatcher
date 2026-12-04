@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <plurals name="number_of_snoozes_plural">
         <item quantity="one">%1$d snooze</item>
         <item quantity="other">%1$d snoozes</item>
@@ -77,6 +77,8 @@
     <string name="ringtone">Ringtone</string>
     <string name="vibrations">Vibrations</string>
     <string name="use_qr_bar_code">Require code sheet to stop</string>
+    <!-- E-ink fork: devices with a camera (QR code, code sheet or either). -->
+    <string name="require_code_to_stop" tools:ignore="MissingTranslation">Require code to stop</string>
     <string name="assign_specific_code">Assign specific code</string>
     <string name="assign_specific_code_description">The alarm can be disabled with any code. Click below to assign your own QR or Bar code to be used to disable this alarm:</string>
     <string name="scan_your_own_code">Scan your own code</string>

@@ -209,6 +209,7 @@ func sameEventID(e StoredEvent, id string) bool {
 func (g *Group) prune(now time.Time) {
 	latestConfig := map[string]int64{} // syncId -> seq of the newest upsert/delete
 	latestSchedule := map[string]int64{}
+	var latestCodeSheet int64 = -1 // the shared code sheet (encrypted): only the newest matters
 	peeks := make([]eventPeek, len(g.Events))
 	for i, e := range g.Events {
 		_ = json.Unmarshal([]byte(e.Env.Body), &peeks[i])
@@ -217,6 +218,8 @@ func (g *Group) prune(now time.Time) {
 			latestConfig[peeks[i].SyncID] = e.Seq
 		case "schedule":
 			latestSchedule[peeks[i].DeviceID] = e.Seq
+		case "code_sheet":
+			latestCodeSheet = e.Seq
 		}
 	}
 	kept := g.Events[:0]
@@ -229,6 +232,10 @@ func (g *Group) prune(now time.Time) {
 			}
 		case "schedule":
 			if latestSchedule[p.DeviceID] != e.Seq {
+				continue
+			}
+		case "code_sheet":
+			if latestCodeSheet != e.Seq {
 				continue
 			}
 		default:

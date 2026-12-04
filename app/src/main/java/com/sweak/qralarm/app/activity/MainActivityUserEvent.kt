@@ -5,4 +5,5 @@ sealed class MainActivityUserEvent {
     data object OnResumed : MainActivityUserEvent()
     data object OnPaused : MainActivityUserEvent()
     data object OnWhatsNewDialogDismissed : MainActivityUserEvent()
+    data class OnCameraQuestionAnswered(val hasCamera: Boolean) : MainActivityUserEvent()
 }
