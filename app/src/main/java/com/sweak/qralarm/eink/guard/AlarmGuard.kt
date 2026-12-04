@@ -12,8 +12,6 @@ import androidx.work.WorkManager
 import com.sweak.qralarm.alarm.service.AlarmService
 import com.sweak.qralarm.core.domain.alarm.Alarm
 import com.sweak.qralarm.core.domain.alarm.AlarmsRepository
-import com.sweak.qralarm.core.domain.alarm.SetAlarm
-import com.sweak.qralarm.core.domain.alarm.SnoozeAlarm
 import com.sweak.qralarm.eink.settings.EInkSettingsRepository
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
@@ -26,16 +24,14 @@ import javax.inject.Singleton
 
 /**
  * Keeps alarms alive on firmware that kills background apps: a persistent foreground service
- * while any alarm is enabled, plus a 15-minute WorkManager check that re-registers alarms the
- * system dropped (e.g. after a force stop by a "battery saver").
+ * while any alarm is enabled, plus a 15-minute WorkManager check that re-arms alarms the system
+ * dropped (e.g. after a force stop by a "battery saver"; see [AlarmReconciler]).
  */
 @Singleton
 class AlarmGuard @Inject constructor(
     @param:ApplicationContext private val context: Context,
     private val alarmsRepository: AlarmsRepository,
-    private val settings: EInkSettingsRepository,
-    private val setAlarm: SetAlarm,
-    private val snoozeAlarm: SnoozeAlarm
+    private val settings: EInkSettingsRepository
 ) {
     /** Emits whether the guard service should currently run. */
     fun shouldRunFlow(): Flow<Boolean> =
@@ -80,30 +76,6 @@ class AlarmGuard @Inject constructor(
         } catch (exception: Exception) {
             Log.w(TAG, "Couldn't schedule the alarm health check", exception)
         }
-    }
-
-    /** Re-registers enabled alarms whose AlarmManager registration disappeared. */
-    suspend fun repairMissingRegistrations(): Int {
-        val now = System.currentTimeMillis()
-        var repaired = 0
-
-        alarmsRepository.getAllAlarms().first().forEach { alarm ->
-            if (alarm.isAlarmRunning || isRegistered(alarm.alarmId)) return@forEach
-
-            val snoozedTime = alarm.snoozeConfig.nextSnoozedAlarmTimeInMillis
-            if (alarm.snoozeConfig.isAlarmSnoozed && snoozedTime != null && snoozedTime > now) {
-                snoozeAlarm(alarmId = alarm.alarmId, isReschedulingCurrentOrMissedSnooze = true)
-                repaired++
-            } else if (alarm.isAlarmEnabled && !alarm.snoozeConfig.isAlarmSnoozed &&
-                alarm.nextAlarmTimeInMillis > now
-            ) {
-                setAlarm(alarmId = alarm.alarmId, isReschedulingMissedAlarm = false)
-                repaired++
-            }
-        }
-
-        if (repaired > 0) Log.i(TAG, "Re-registered $repaired alarm(s)")
-        return repaired
     }
 
     /**

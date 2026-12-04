@@ -17,8 +17,9 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 
 /**
- * Runs every ~15 minutes (WorkManager survives process death): re-registers dropped alarms,
- * restarts the guard service and quietly re-applies Shizuku grants if something was revoked.
+ * Runs every ~15 minutes (WorkManager survives process death): re-arms every alarm that should
+ * ring (see [AlarmReconciler]), restarts the guard service and quietly re-applies Shizuku grants
+ * if something was revoked.
  */
 class AlarmHealthWorker(
     appContext: Context,
@@ -29,6 +30,7 @@ class AlarmHealthWorker(
     @InstallIn(SingletonComponent::class)
     interface Dependencies {
         fun alarmGuard(): AlarmGuard
+        fun alarmReconciler(): AlarmReconciler
         fun shizukuGranter(): ShizukuGranter
         fun eInkSettingsRepository(): EInkSettingsRepository
         fun alarmsRepository(): AlarmsRepository
@@ -40,11 +42,12 @@ class AlarmHealthWorker(
         val dependencies =
             EntryPointAccessors.fromApplication(applicationContext, Dependencies::class.java)
 
-        // -1 = the repair failed (logged below):
-        val repaired = try {
-            dependencies.alarmGuard().repairMissingRegistrations()
+        // Logs its own RECONCILE line; a failure is noted in HEALTH_CHECK below:
+        val reconcileFailed = try {
+            dependencies.alarmReconciler().reconcile(reason = "health_check")
+            false
         } catch (_: Exception) { /* try again next time */
-            -1
+            true
         }
 
         if (dependencies.eInkSettingsRepository().isShizukuAutoApplyEnabled.first()) {
@@ -75,7 +78,7 @@ class AlarmHealthWorker(
         }
 
         val shouldRunGuard = dependencies.alarmGuard().shouldRunFlow().first()
-        AlarmEventLog.log(applicationContext, "HEALTH_CHECK", "repaired=$repaired guardShouldRun=$shouldRunGuard")
+        AlarmEventLog.log(applicationContext, "HEALTH_CHECK", "reconcileFailed=$reconcileFailed guardShouldRun=$shouldRunGuard")
         if (shouldRunGuard) {
             dependencies.alarmGuard().startService()
         }

@@ -13,6 +13,7 @@ import com.sweak.qralarm.core.designsystem.theme.IS_EINK_THEME_FORCED
 import com.sweak.qralarm.core.designsystem.theme.Jacarta
 import com.sweak.qralarm.eink.diag.AlarmEventLog
 import com.sweak.qralarm.eink.guard.AlarmGuard
+import com.sweak.qralarm.eink.guard.AlarmReconciler
 import com.sweak.qralarm.eink.settings.EInkSettingsRepository
 import com.sweak.qralarm.eink.shizuku.ShizukuGranter
 import com.sweak.qralarm.eink.ui.EInkMotion
@@ -47,6 +48,9 @@ class QRAlarmApplication : Application(), Configuration.Provider {
     @Inject
     lateinit var syncCoordinator: SyncCoordinator
 
+    @Inject
+    lateinit var alarmReconciler: AlarmReconciler
+
     private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     override fun onCreate() {
@@ -61,6 +65,8 @@ class QRAlarmApplication : Application(), Configuration.Provider {
         createNotificationChannels()
         widgetUpdater.startObserving()
         startEInkGuard()
+        // E-ink fork: re-arm alarms the firmware may have stripped while the app was stopped:
+        reconcileAlarmsOnStart()
         // Phone <-> Touch sync (does nothing until paired):
         syncCoordinator.onAppStart()
     }
@@ -82,6 +88,16 @@ class QRAlarmApplication : Application(), Configuration.Provider {
                     shizukuGranter.reapplyQuietlyIfNeeded()
                 } catch (_: Throwable) { /* Shizuku not available */
                 }
+            }
+        }
+    }
+
+    /** E-ink fork: off the main thread, never blocking onCreate. */
+    private fun reconcileAlarmsOnStart() {
+        applicationScope.launch(Dispatchers.IO) {
+            try {
+                alarmReconciler.reconcile(reason = "process_start")
+            } catch (_: Exception) { /* the health check retries within 15 minutes */
             }
         }
     }
