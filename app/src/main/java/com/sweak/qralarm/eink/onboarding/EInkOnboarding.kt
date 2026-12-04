@@ -81,6 +81,7 @@ object EInkOnboarding {
     fun reviews(): List<Review> =
         if (LocalDeviceHasCamera.current) onboardingReviews
         else onboardingReviews.filter { it.contentResourceId in reviewsWithoutScanning }
+            .ifEmpty { onboardingReviews } // never empty: the carousel divides by its size
 
     private val reviewsWithoutScanning = setOf(R.string.review_2, R.string.review_5)
 
