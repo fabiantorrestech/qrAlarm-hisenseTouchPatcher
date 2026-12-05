@@ -6,6 +6,7 @@ import android.media.AudioManager
 import android.os.Build
 import com.sweak.qralarm.core.domain.alarm.Alarm
 import com.sweak.qralarm.eink.alarm.EInkAlarmOptions
+import com.sweak.qralarm.eink.diag.AlarmEventLog
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -178,16 +179,22 @@ class EInkRingingGuard @Inject constructor(
      * Removes the implicit Do Not Disturb rule older builds created on Android 15+ (see
      * [relaxDoNotDisturb]). It only ever holds this app's own contribution, so removing it leaves
      * the user's own Do Not Disturb as it is. No-op when there is no such rule.
+     *
+     * Runs at app start (off the main thread) and at each real ring start; it is a binder call.
+     * Logs DND_IMPLICIT_RULE_REMOVED only when a rule was actually removed.
      */
-    private fun removeLeftoverImplicitDndRule() {
+    fun removeLeftoverImplicitDndRule() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) return
         val notificationManager = notificationManager() ?: return
         if (!notificationManager.isNotificationPolicyAccessGranted) return
-        try {
-            notificationManager.removeAutomaticZenRule(IMPLICIT_ZEN_RULE_ID_PREFIX + context.packageName)
+        val ruleId = IMPLICIT_ZEN_RULE_ID_PREFIX + context.packageName
+        val isRemoved = try {
+            notificationManager.removeAutomaticZenRule(ruleId)
         } catch (_: Exception) {
             // SecurityException or an unexpected system answer: leave it; it's only a cleanup.
+            false
         }
+        if (isRemoved) AlarmEventLog.log(context, "DND_IMPLICIT_RULE_REMOVED", "id=$ruleId")
     }
 
     private fun setAlarmVolume(level: Int) {
