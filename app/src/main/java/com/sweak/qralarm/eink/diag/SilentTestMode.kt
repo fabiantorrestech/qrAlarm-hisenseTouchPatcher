@@ -91,7 +91,10 @@ class SilentTestMode @Inject constructor(
         return isSilent
     }
 
-    /** A resumed ring of [alarmId] stays silent like its first part (see RingResume). */
+    /**
+     * A resumed ring of [alarmId] stays silent like its first part (see RingResume), and so does
+     * a snooze or chain re-ring of a silent ring ([inheritSilenceIfContinuation]).
+     */
     fun forceSilentNextRing(alarmId: Long) {
         forcedSilentAlarmId = alarmId
     }
@@ -100,8 +103,59 @@ class SilentTestMode @Inject constructor(
         _currentRing.update { if (it?.alarmId == alarmId) null else it }
     }
 
+    /*
+     * Silence inherited by a continuation: a snooze re-ring, or a chain re-ring (scheduled as a
+     * snooze), is silent if the ring it continues was. Otherwise a snooze or chain started inside
+     * a release build's silent window would make sound once the window ended. Kept per alarm in
+     * device-protected storage, like the silent window, so a cold-started process knows it too.
+     */
+
+    /**
+     * Right after a ring of [alarmId] began: remembers whether it was silent, for the ring that
+     * continues it. Every ring rewrites it, so a fresh ring on a later day decides on its own and
+     * its own snoozes follow that decision.
+     */
+    fun rememberRingSilence(alarmId: Long, isSilent: Boolean) {
+        try {
+            DiagStorage.prefs(context).edit().apply {
+                if (isSilent) putBoolean(inheritedSilenceKey(alarmId), true)
+                else remove(inheritedSilenceKey(alarmId))
+            }.commit()
+        } catch (_: Exception) {
+        }
+    }
+
+    /**
+     * Right before a snooze or chain re-ring of [alarmId] begins: if the ring it continues was
+     * silent, this one is too (used up by the next [beginRing]). Never suspends, so nothing runs
+     * between this and the ring beginning. True if silence was inherited.
+     */
+    fun inheritSilenceIfContinuation(alarmId: Long, isSnoozeAlarm: Boolean?): Boolean {
+        if (isSnoozeAlarm != true) return false
+        val isInherited = try {
+            DiagStorage.prefs(context).getBoolean(inheritedSilenceKey(alarmId), false)
+        } catch (_: Exception) {
+            false
+        }
+        if (!isInherited) return false
+        forceSilentNextRing(alarmId)
+        AlarmEventLog.log(context, "RING_SILENT_INHERITED", "id=$alarmId")
+        return true
+    }
+
+    /** The alarm was dismissed for good, or its chain or snoozes ended: nothing to inherit. */
+    fun forgetRingSilence(alarmId: Long) {
+        try {
+            DiagStorage.prefs(context).edit().remove(inheritedSilenceKey(alarmId)).commit()
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun inheritedSilenceKey(alarmId: Long) = "$KEY_INHERITED_SILENCE_PREFIX$alarmId"
+
     companion object {
         private const val KEY_SILENT_UNTIL = "silentUntilMillis"
+        private const val KEY_INHERITED_SILENCE_PREFIX = "inheritedSilence_"
         const val MAX_MINUTES = 12 * 60
     }
 }

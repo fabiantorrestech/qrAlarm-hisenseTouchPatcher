@@ -340,10 +340,20 @@ class CodeSheetBeaconViewModel @Inject constructor(
     }
 
     private fun stopScanJobs() {
+        // A pairing scan or calibration cut off midway (e.g. the page left, ON_STOP) must not
+        // leave its "Keep holding…" prompt behind; a test's job leaves the message alone:
+        val isPairingCutOff = scanJob?.isActive == true &&
+                (_state.value.isScanning || _state.value.calibratingKey != null)
         scanJob?.cancel()
         scanJob = null
         _state.update {
-            it.copy(isScanning = false, isTesting = false, calibratingKey = null, testMedianRssi = null)
+            it.copy(
+                isScanning = false,
+                isTesting = false,
+                calibratingKey = null,
+                testMedianRssi = null,
+                beaconMessage = if (isPairingCutOff) null else it.beaconMessage
+            )
         }
     }
 
