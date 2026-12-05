@@ -7,6 +7,7 @@ import com.sweak.qralarm.core.domain.alarm.AlarmScheduler
 import com.sweak.qralarm.core.domain.alarm.AlarmsRepository
 import com.sweak.qralarm.core.domain.alarm.DismissAlarm
 import com.sweak.qralarm.eink.diag.AlarmEventLog
+import com.sweak.qralarm.eink.diag.SilentTestMode
 import com.sweak.qralarm.eink.guard.AlarmScheduleLock
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
@@ -28,7 +29,8 @@ class AlarmChain @Inject constructor(
     private val alarmNotifier: AlarmNotifier,
     private val settings: EInkSettingsRepository,
     private val clock: Clock,
-    private val alarmScheduleLock: AlarmScheduleLock
+    private val alarmScheduleLock: AlarmScheduleLock,
+    private val silentTestMode: SilentTestMode
 ) : AlarmDismissListener {
 
     /**
@@ -58,6 +60,7 @@ class AlarmChain @Inject constructor(
                 reason == DismissAlarm.Reason.StoppedWithoutCode
         if (!continuesChain) {
             settings.setChainProgress(alarmId, null)
+            silentTestMode.forgetRingSilence(alarmId)
             return
         }
 
@@ -65,8 +68,16 @@ class AlarmChain @Inject constructor(
         alarmScheduleLock.withLock { scheduleNextChainRing(alarmId) }
     }
 
+    /**
+     * A chain re-ring inherits the silence of the ring it continues (kept by SilentTestMode), so
+     * that is forgotten only when no re-ring follows: the dismissal ends the sequence.
+     */
     private suspend fun scheduleNextChainRing(alarmId: Long) {
-        val alarm = alarmsRepository.getAlarm(alarmId = alarmId) ?: return
+        val alarm = alarmsRepository.getAlarm(alarmId = alarmId)
+        if (alarm == null) {
+            silentTestMode.forgetRingSilence(alarmId)
+            return
+        }
         val now = clock.millis()
         val decision = ChainPlanner.onStopped(
             delaysMinutes = if (alarm.isUsingCode) alarm.einkOptions.chainDelaysMinutes else emptyList(),
@@ -75,7 +86,10 @@ class AlarmChain @Inject constructor(
         )
 
         when (decision) {
-            is ChainPlanner.Decision.Finish -> settings.setChainProgress(alarmId, null)
+            is ChainPlanner.Decision.Finish -> {
+                settings.setChainProgress(alarmId, null)
+                silentTestMode.forgetRingSilence(alarmId)
+            }
             is ChainPlanner.Decision.RingAgain -> {
                 alarmsRepository.addOrEditAlarm(
                     alarm = alarm.copy(

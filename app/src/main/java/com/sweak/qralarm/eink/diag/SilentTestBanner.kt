@@ -19,13 +19,18 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.sweak.qralarm.BuildConfig
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
-/** E-ink fork: banner text for a silent test ring. */
+/**
+ * E-ink fork: banner text for a silent test ring. No end time: the twin build, or (release) a
+ * ring kept silent because it continues a silent one (resumed, snoozed, chained).
+ */
 fun silentTestBannerText(silence: SilentTestMode.RingSilence): String {
-    val untilMillis = silence.untilMillis ?: return "SILENT TEST (twin build)"
+    val untilMillis = silence.untilMillis
+        ?: return if (BuildConfig.DEBUG) "SILENT TEST (twin build)" else "SILENT TEST (continued)"
     val time = Instant.ofEpochMilli(untilMillis).atZone(ZoneId.systemDefault())
         .format(DateTimeFormatter.ofPattern("HH:mm"))
     return "SILENT TEST until $time"

@@ -34,6 +34,7 @@ The fork also adds:
 - **Shizuku one-tap grants:** notifications, Bluetooth, full-screen alarms, the battery-optimization exemption, background running and the standby bucket.
 - **Alarm guard:** a quiet persistent notification plus a health check every 15 minutes. It re-registers alarms the firmware dropped.
 - **Ring resume:** if the app is killed while an alarm rings (Hisense cleaner, crash, update), that alarm rings again as soon as the app restarts: within 30 minutes of the first ring, at most 3 times. Stopping, snoozing or dismissing it ends this for good.
+- **Silent test carry-over:** a snooze or chain re-ring of a silent test ring (adb silent test mode) is silent too, even after the silent window ends. A real alarm caught inside a silent window therefore stays silent through its snoozes and chain re-rings (for up to 15 h).
 - **E-ink theme:** pure black on white. Animations, ripples and screen transitions inside the app are off without Shizuku. For the rest of the system, set the 3 animation scales in Developer options to Off (or use the Shizuku button).
 - **Separate app id** (`com.sweak.qralarm.eink`), so it can be installed alongside upstream QRAlarm.
 
