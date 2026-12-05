@@ -155,7 +155,7 @@ fun SpecialAlarmSettingsScreen(
                     Column(modifier = Modifier.padding(MaterialTheme.space.medium)) {
                         Text("Needs your permission", fontWeight = FontWeight.Bold)
                         if (needsAccessibility) {
-                            Text("• Accessibility: turn on \"QRAlarm E-Ink guard\" (closes the power menu, brings the alarm back).")
+                            Text("• Accessibility: turn on \"${stringResource(R.string.eink_accessibility_label)}\" (closes the power menu, brings the alarm back).")
                         }
                         if (needsOverlay) Text("• Display over other apps (brings the alarm back).")
                         if (needsDnd) Text("• Do Not Disturb access (keeps the alarm audible).")

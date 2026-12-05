@@ -174,7 +174,8 @@ class EInkSetupViewModel @Inject constructor(
                             "Shizuku",
                             -1,
                             "Not allowed. ${shizukuGranter.diagnostics()}. Open the Shizuku app, " +
-                                    "check it says \"running\", and allow QRAlarm E-Ink under " +
+                                    "check it says \"running\", and allow " +
+                                    "${context.getString(com.sweak.qralarm.R.string.app_name)} under " +
                                     "Authorized applications."
                         )
                     )
@@ -198,7 +199,7 @@ class EInkSetupViewModel @Inject constructor(
 
     /** Text for "Copy diagnostics": everything needed to debug a Shizuku failure remotely. */
     fun shizukuReport(): String = buildString {
-        appendLine("QRAlarm E-Ink ${com.sweak.qralarm.BuildConfig.VERSION_NAME}")
+        appendLine("${context.getString(com.sweak.qralarm.R.string.app_name)} ${com.sweak.qralarm.BuildConfig.VERSION_NAME}")
         appendLine("Android ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT}), ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}")
         appendLine("Status: ${_state.value.shizukuStatus}")
         appendLine(shizukuGranter.diagnostics())

@@ -3,6 +3,7 @@ package com.sweak.qralarm.eink.ringing
 import android.app.NotificationManager
 import android.content.Context
 import android.media.AudioManager
+import android.os.Build
 import com.sweak.qralarm.core.domain.alarm.Alarm
 import com.sweak.qralarm.eink.alarm.EInkAlarmOptions
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -28,7 +29,8 @@ import kotlin.math.ceil
  *
  * - Block volume down: the alarm stream can't drop below the level it started ringing at.
  * - Keep ringer on: ringer mode is forced to normal, the alarm volume to at least 70%, and Do Not
- *   Disturb "total silence" is relaxed to "alarms only" (needs DND access). All restored after.
+ *   Disturb "total silence" is relaxed to "alarms only" (needs DND access, Android 14 and older
+ *   only, see [relaxDoNotDisturb]). All restored after.
  *
  * It also publishes which alarm is ringing, for the accessibility service and the alarm screen.
  */
@@ -81,6 +83,7 @@ class EInkRingingGuard @Inject constructor(
         _ringStarts.tryEmit(ringingAlarm)
 
         if (isSilentTest) return
+        removeLeftoverImplicitDndRule()
         if (!options.isBlockVolumeDownEnabled && !options.isKeepRingerOnEnabled) return
 
         val maxVolume = audioManager.getStreamMaxVolume(AudioManager.STREAM_ALARM)
@@ -150,7 +153,15 @@ class EInkRingingGuard @Inject constructor(
         }
     }
 
+    /**
+     * Android 15+ (this app targets 35+): an app can no longer change the user's global Do Not
+     * Disturb. setInterruptionFilter only switches an implicit AutomaticZenRule owned by this app,
+     * and the strictest active rule wins, so it can't relax the user's "total silence" anyway, and
+     * restoring with INTERRUPTION_FILTER_NONE left that rule switched on after the alarm. So on
+     * 15+ the filter is never touched.
+     */
     private fun relaxDoNotDisturb() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) return
         val notificationManager = notificationManager() ?: return
         if (!notificationManager.isNotificationPolicyAccessGranted) return
         val filter = notificationManager.currentInterruptionFilter
@@ -160,6 +171,22 @@ class EInkRingingGuard @Inject constructor(
                 originalInterruptionFilter = filter
             } catch (_: SecurityException) {
             }
+        }
+    }
+
+    /**
+     * Removes the implicit Do Not Disturb rule older builds created on Android 15+ (see
+     * [relaxDoNotDisturb]). It only ever holds this app's own contribution, so removing it leaves
+     * the user's own Do Not Disturb as it is. No-op when there is no such rule.
+     */
+    private fun removeLeftoverImplicitDndRule() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.VANILLA_ICE_CREAM) return
+        val notificationManager = notificationManager() ?: return
+        if (!notificationManager.isNotificationPolicyAccessGranted) return
+        try {
+            notificationManager.removeAutomaticZenRule(IMPLICIT_ZEN_RULE_ID_PREFIX + context.packageName)
+        } catch (_: Exception) {
+            // SecurityException or an unexpected system answer: leave it; it's only a cleanup.
         }
     }
 
@@ -176,5 +203,8 @@ class EInkRingingGuard @Inject constructor(
     private companion object {
         const val KEEP_RINGER_ON_MIN_VOLUME_FRACTION = 0.7
         const val ENFORCE_INTERVAL_MILLIS = 400L
+
+        /** AOSP ZenModeHelper: the implicit rule's id is "implicit_" + the owning package. */
+        const val IMPLICIT_ZEN_RULE_ID_PREFIX = "implicit_"
     }
 }
