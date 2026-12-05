@@ -481,7 +481,7 @@ class EInkAccessibilityService : AccessibilityService() {
         startActivity(
             Intent(this, AlarmActivity::class.java).apply {
                 putExtra(AlarmActivity.EXTRA_ALARM_ID, alarmId)
-                putExtra(AlarmActivity.EXTRA_LAUNCHED_FROM_MAIN_ACTIVITY, false)
+                // No EXTRA_LAUNCHED_FROM_MAIN_ACTIVITY: a screen opened from the app keeps that.
                 putExtra(AlarmActivity.EXTRA_IS_RELAUNCH, true)
                 addFlags(
                     Intent.FLAG_ACTIVITY_NEW_TASK or

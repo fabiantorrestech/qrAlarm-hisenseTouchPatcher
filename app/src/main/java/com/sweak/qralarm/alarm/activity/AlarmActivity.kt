@@ -11,6 +11,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -32,6 +34,7 @@ import com.sweak.qralarm.core.navigation.routes.AlarmRoute
 import com.sweak.qralarm.eink.DeviceProfile
 import com.sweak.qralarm.eink.LocalDeviceHasCamera
 import com.sweak.qralarm.eink.alarm.EInkAlarmOptions
+import com.sweak.qralarm.eink.diag.AlarmEventLog
 import com.sweak.qralarm.eink.diag.SilentTestFrame
 import com.sweak.qralarm.eink.diag.SilentTestMode
 import com.sweak.qralarm.eink.diag.silentTestBannerText
@@ -40,6 +43,7 @@ import com.sweak.qralarm.eink.ringing.EInkRingingGuard
 import com.sweak.qralarm.sync.SyncCoordinator
 import com.sweak.qralarm.eink.disarm.LocalHandsFreeHint
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -80,12 +84,14 @@ class AlarmActivity : FragmentActivity() {
     @Inject
     lateinit var silentTestMode: SilentTestMode
 
-    private var alarmId: Long = 0L
+    // E-ink fork: observable, so the screen can move to another alarm that takes over the ring:
+    private var alarmId by mutableLongStateOf(0L)
     private var isLaunchedFromMainActivity: Boolean = false
     private var isAlarmFinishing: Boolean = false
     private var isRelaunch: Boolean = false
     private var handsFreeHint by mutableStateOf<String?>(null)
     private var silentTestBanner by mutableStateOf<String?>(null)
+    private var stoppedElsewhereJob: Job? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -108,6 +114,8 @@ class AlarmActivity : FragmentActivity() {
                   LocalHandsFreeHint provides handsFreeHint,
                   LocalDeviceHasCamera provides hasCamera
               ) {
+               // E-ink fork: another alarm taking over this screen starts it afresh (switchToAlarm):
+               key(alarmId) {
                 val startRoute = AlarmRoute(idOfAlarm = alarmId)
                 val navigationState = rememberNavigationState(
                     startRoute = startRoute,
@@ -141,6 +149,7 @@ class AlarmActivity : FragmentActivity() {
                     onEmergencyTaskCompleted = { finishAlarm() }
                 )
                 }
+               }
               }
             }
         }
@@ -148,6 +157,7 @@ class AlarmActivity : FragmentActivity() {
         observeHandsFreeDisarm()
         closeWhenStoppedElsewhere()
         observeSilentTest()
+        followRingTakeover()
     }
 
     /**
@@ -205,10 +215,81 @@ class AlarmActivity : FragmentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        // E-ink fork: another alarm's screen intent (it took over the ring) moves this screen to it:
+        if (switchToAlarmOfIntent(intent)) return
         isRelaunch = isRelaunch && intent.extras?.getBoolean(EXTRA_IS_RELAUNCH) == true
 
-        isLaunchedFromMainActivity =
-            intent.extras?.getBoolean(EXTRA_LAUNCHED_FROM_MAIN_ACTIVITY) == true
+        // E-ink fork: a bring-back leaves the extra out, so the screen keeps its own value:
+        if (intent.hasExtra(EXTRA_LAUNCHED_FROM_MAIN_ACTIVITY)) {
+            isLaunchedFromMainActivity =
+                intent.extras?.getBoolean(EXTRA_LAUNCHED_FROM_MAIN_ACTIVITY) == true
+        }
+    }
+
+    /** E-ink fork: true when [intent] is for another alarm, and the screen moved to it. */
+    private fun switchToAlarmOfIntent(intent: Intent): Boolean {
+        val newAlarmId = intent.extras?.getLong(EXTRA_ALARM_ID) ?: 0L
+        if (newAlarmId == 0L || newAlarmId == alarmId) return false
+
+        setIntent(intent)
+        switchToAlarm(
+            newAlarmId = newAlarmId,
+            isLaunchedFromMainActivity =
+                intent.extras?.getBoolean(EXTRA_LAUNCHED_FROM_MAIN_ACTIVITY) == true,
+            isRelaunch = intent.extras?.getBoolean(EXTRA_IS_RELAUNCH) == true,
+            reason = "intent"
+        )
+        return true
+    }
+
+    /**
+     * E-ink fork: AlarmService lets a newly delivered alarm take over from the one ringing (the old
+     * ring just stops). The full-screen intent of the new one only reaches this screen when the
+     * device is off or locked, so the screen also follows the ringing alarm itself. Without this,
+     * Stop / Snooze, the Back guard and the bring-back checks all acted on the old alarm.
+     */
+    private fun followRingTakeover() {
+        lifecycleScope.launch {
+            eInkRingingGuard.ringingAlarm.collect { ringing ->
+                // A screen already closing is left to close; the bring-back opens a fresh one.
+                if (ringing != null && ringing.alarmId != alarmId && !isFinishing) {
+                    switchToAlarm(
+                        newAlarmId = ringing.alarmId,
+                        isLaunchedFromMainActivity = false,
+                        isRelaunch = false,
+                        reason = "ring_takeover"
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * E-ink fork: shows [newAlarmId] on this screen from scratch: its own nav stack and view model
+     * (the content is keyed on [alarmId]), stop-elsewhere watch, hint and silent test bar. A stop
+     * or snooze of the old alarm still in progress finishes its own work but leaves the screen open.
+     */
+    private fun switchToAlarm(
+        newAlarmId: Long,
+        isLaunchedFromMainActivity: Boolean,
+        isRelaunch: Boolean,
+        reason: String
+    ) {
+        AlarmEventLog.log(this, "ALARM_SCREEN_SWITCHED") {
+            "from=$alarmId to=$newAlarmId reason=$reason"
+        }
+        this.isLaunchedFromMainActivity = isLaunchedFromMainActivity
+        this.isRelaunch = isRelaunch
+        isAlarmFinishing = false
+        alarmId = newAlarmId
+
+        handsFreeHint = handsFreeDisarmRunner.hint.value?.takeIf { it.alarmId == newAlarmId }?.text
+        silentTestBanner = silentTestMode.currentRing.value
+            ?.takeIf { it.alarmId == newAlarmId }
+            ?.let { silentTestBannerText(it) }
+
+        stoppedElsewhereJob?.cancel()
+        closeWhenStoppedElsewhere()
     }
 
     /**
@@ -236,7 +317,7 @@ class AlarmActivity : FragmentActivity() {
      * late), the screen closes itself instead of getting stuck.
      */
     private fun closeWhenStoppedElsewhere() {
-        lifecycleScope.launch {
+        stoppedElsewhereJob = lifecycleScope.launch {
             var hasSeenRinging = false
             alarmsRepository.getAlarmFlow(alarmId = alarmId)
                 .map { it.isAlarmRunning to it.snoozeConfig.isAlarmSnoozed }
@@ -273,9 +354,12 @@ class AlarmActivity : FragmentActivity() {
         isAlarmFinishing = true
         // Clears "do not leave" at once, so it can't bring this screen back while it closes:
         eInkRingingGuard.stop()
+        val finishingAlarmId = alarmId // E-ink fork: see switchToAlarm.
         lifecycleScope.launch {
-            stopAlarmRinging(alarmId = alarmId)
+            stopAlarmRinging(alarmId = finishingAlarmId)
             onRingingStopped()
+            // E-ink fork: another alarm took this screen over meanwhile; it stays open for that one:
+            if (alarmId != finishingAlarmId) return@launch
             finish()
 
             val isUriOpened = openUri != null && tryOpenUri(openUri)
@@ -320,11 +404,14 @@ class AlarmActivity : FragmentActivity() {
         syncCoordinator.onLocalSnoozed(alarmId)
         isAlarmFinishing = true
         eInkRingingGuard.stop()
+        val snoozingAlarmId = alarmId // E-ink fork: see switchToAlarm.
         lifecycleScope.launch {
-            stopAlarmRinging(alarmId = alarmId)
+            stopAlarmRinging(alarmId = snoozingAlarmId)
 
             if (!isLaunchedFromMainActivity) {
                 delay(ALARM_CONFIRMATION_DISPLAY_DURATION)
+                // E-ink fork: another alarm took this screen over meanwhile; it stays open for that one:
+                if (alarmId != snoozingAlarmId) return@launch
                 finish()
             }
         }

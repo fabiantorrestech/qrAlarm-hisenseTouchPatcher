@@ -8,6 +8,7 @@ import com.sweak.qralarm.eink.ringing.RingResume
 import com.sweak.qralarm.eink.diag.AlarmEventLog
 import com.sweak.qralarm.eink.diag.DiagText
 import com.sweak.qralarm.eink.missed.MissedAlarmNotifier
+import com.sweak.qralarm.eink.guard.EarlyDeliveryRearm
 import android.app.ForegroundServiceStartNotAllowedException
 import android.app.Service
 import android.content.Context
@@ -68,6 +69,9 @@ class AlarmService : Service() {
     // E-ink fork: chain reset, ring resume and its crash-safe marker around a ring start:
     @Inject
     lateinit var eInkRingStart: EInkRingStart
+    // E-ink fork: an early delivery re-arms its alarm instead of advancing it:
+    @Inject
+    lateinit var earlyDeliveryRearm: EarlyDeliveryRearm
 
     private var ringingSession: RingingSession? = null
     private var foregroundAlarmId: Long? = null
@@ -128,6 +132,12 @@ class AlarmService : Service() {
         AlarmEventLog.log(this, "DELIVERY") { DiagText.delivery(alarmId, alarm, isSnoozeAlarm, verdict) }
 
         if (alarm == null || verdict !is AlarmDeliveryValidator.Verdict.Ring) {
+            // E-ink fork: an early delivery is re-armed for its real time, not advanced (eink/guard/EarlyDeliveryRearm.kt):
+            if (alarm != null && earlyDeliveryRearm.rearmIfEarly(alarm, isSnoozeAlarm)) {
+                pendingDeliveryCount--
+                stopSelfIfIdle()
+                return
+            }
             // E-ink fork: a delivery that came too late is reported, not dropped silently:
             if (alarm != null) missedAlarmNotifier.reportIfLate(alarm, isSnoozeAlarm)
             stopDeliveryEarly(alarmId = alarmId, isAlarmMissed = false)
