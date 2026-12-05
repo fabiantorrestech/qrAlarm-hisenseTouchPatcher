@@ -7,6 +7,7 @@ import com.sweak.qralarm.core.domain.alarm.AlarmScheduler
 import com.sweak.qralarm.core.domain.alarm.AlarmsRepository
 import com.sweak.qralarm.core.domain.alarm.RescheduleAlarms
 import com.sweak.qralarm.eink.diag.AlarmEventLog
+import com.sweak.qralarm.eink.ringing.RingResume
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
@@ -29,6 +30,9 @@ import javax.inject.Singleton
  *
  * Each alarm is read and handled under [AlarmScheduleLock], so a concurrent edit, disable,
  * delete or snooze can't be overwritten with a time read before it.
+ *
+ * Before that, a ring the process died in the middle of is rung again ([RingResume]): its alarm's
+ * next time has already moved on, so looking at next times alone would lose it silently.
  */
 @Singleton
 class AlarmReconciler @Inject constructor(
@@ -37,6 +41,7 @@ class AlarmReconciler @Inject constructor(
     private val alarmScheduler: AlarmScheduler,
     private val rescheduleAlarms: RescheduleAlarms,
     private val alarmScheduleLock: AlarmScheduleLock,
+    private val ringResume: RingResume,
     private val clock: Clock
 ) {
     // One reconcile at a time; a second caller waits for the first to finish, then runs.
@@ -48,7 +53,24 @@ class AlarmReconciler @Inject constructor(
         var skippedCount = 0
         var failedCount = 0
 
+        // A dropped resume resets its alarm's running flag here, before the loop looks at it.
+        var resumedAlarmId: Long? = null
+        try {
+            resumedAlarmId = alarmScheduleLock.withLock {
+                ringResume.resumeIfNeeded(isProcessStart = reason == REASON_PROCESS_START)
+            }
+        } catch (exception: CancellationException) {
+            throw exception
+        } catch (exception: Exception) {
+            Log.w(TAG, "Couldn't check for a ring to resume", exception)
+        }
+
         alarmsRepository.getAllAlarms().first().forEach { listedAlarm ->
+            // Being resumed: like a ringing alarm, its next registration comes from that ring.
+            if (listedAlarm.alarmId == resumedAlarmId) {
+                skippedCount++
+                return@forEach
+            }
             try {
                 val outcome = alarmScheduleLock.withLock { reconcileAlarm(listedAlarm.alarmId) }
                 when (outcome) {
@@ -127,17 +149,18 @@ class AlarmReconciler @Inject constructor(
 
     private enum class Outcome { SET, MISSED, SKIPPED }
 
-    private companion object {
-        const val TAG = "AlarmReconciler"
+    companion object {
+        const val REASON_PROCESS_START = "process_start"
+        private const val TAG = "AlarmReconciler"
 
         // Closer than this to now, a delivery may already be on its way: don't race it.
-        const val NEAR_NOW_MARGIN_MILLIS = 60_000L
+        private const val NEAR_NOW_MARGIN_MILLIS = 60_000L
 
         // AlarmDeliveryValidator still rings a delivery up to 10 minutes late, and a thaw right
         // after the alarm time starts this process together with that delivery; one extra minute
         // of margin so a late ring is never turned into "missed".
-        const val LATE_DELIVERY_WINDOW_MILLIS = 11 * 60_000L
+        private const val LATE_DELIVERY_WINDOW_MILLIS = 11 * 60_000L
 
-        const val UPCOMING_NOTIFICATION_LEAD_MILLIS = 2 * 60 * 60 * 1000L
+        private const val UPCOMING_NOTIFICATION_LEAD_MILLIS = 2 * 60 * 60 * 1000L
     }
 }

@@ -34,6 +34,11 @@ class SilentTestMode @Inject constructor(
     private val _currentRing = MutableStateFlow<RingSilence?>(null)
     val currentRing: StateFlow<RingSilence?> = _currentRing.asStateFlow()
 
+    // Set right before a resumed ring begins whose first part was silent; used up by the next
+    // beginRing, whichever alarm it is for (only a matching one is silenced).
+    @Volatile
+    private var forcedSilentAlarmId: Long? = null
+
     fun isActive(): Boolean = BuildConfig.DEBUG || activeUntilMillis() != null
 
     /** End of the release build's silent window, or null when it isn't active. */
@@ -78,10 +83,17 @@ class SilentTestMode @Inject constructor(
      * even if the window ends meanwhile.
      */
     fun beginRing(alarmId: Long): Boolean {
+        val isForcedSilent = forcedSilentAlarmId == alarmId
+        forcedSilentAlarmId = null
         val untilMillis = if (BuildConfig.DEBUG) null else activeUntilMillis()
-        val isSilent = BuildConfig.DEBUG || untilMillis != null
+        val isSilent = BuildConfig.DEBUG || untilMillis != null || isForcedSilent
         _currentRing.value = if (isSilent) RingSilence(alarmId, untilMillis) else null
         return isSilent
+    }
+
+    /** A resumed ring of [alarmId] stays silent like its first part (see RingResume). */
+    fun forceSilentNextRing(alarmId: Long) {
+        forcedSilentAlarmId = alarmId
     }
 
     fun endRing(alarmId: Long) {

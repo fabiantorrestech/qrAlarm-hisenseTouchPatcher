@@ -9,6 +9,7 @@ import android.os.Binder
 import android.os.Bundle
 import com.sweak.qralarm.core.domain.alarm.AlarmsRepository
 import com.sweak.qralarm.eink.guard.AlarmGuard
+import com.sweak.qralarm.eink.ringing.RingInProgressMarker
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
 import dagger.hilt.android.EntryPointAccessors
@@ -57,7 +58,11 @@ class DiagProvider : ContentProvider() {
             return when (method) {
                 METHOD_SILENT_TEST -> silentTest(context, dependencies.silentTestMode(), arg)
                 METHOD_DUMP -> Bundle().apply {
-                    putString("text", AlarmEventLog.read(context) + alarmStateLines(dependencies))
+                    putString(
+                        "text",
+                        AlarmEventLog.read(context) + alarmStateLines(dependencies) +
+                                "ringMarker=${RingInProgressMarker.read(context) ?: "-"}\n"
+                    )
                 }
                 else -> throw IllegalArgumentException(
                     "Unknown method '$method' (use $METHOD_SILENT_TEST or $METHOD_DUMP)"

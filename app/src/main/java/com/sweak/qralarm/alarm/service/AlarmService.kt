@@ -3,6 +3,8 @@ package com.sweak.qralarm.alarm.service
 import com.sweak.qralarm.eink.disarm.HandsFreeDisarmRunner
 import com.sweak.qralarm.sync.SyncCoordinator
 import com.sweak.qralarm.eink.ringing.EInkRingingGuard
+import com.sweak.qralarm.eink.ringing.EInkRingStart
+import com.sweak.qralarm.eink.ringing.RingResume
 import com.sweak.qralarm.eink.diag.AlarmEventLog
 import com.sweak.qralarm.eink.diag.DiagText
 import com.sweak.qralarm.eink.missed.MissedAlarmNotifier
@@ -63,6 +65,9 @@ class AlarmService : Service() {
     // E-ink fork: reports deliveries that came too late to ring:
     @Inject
     lateinit var missedAlarmNotifier: MissedAlarmNotifier
+    // E-ink fork: chain reset, ring resume and its crash-safe marker around a ring start:
+    @Inject
+    lateinit var eInkRingStart: EInkRingStart
 
     private var ringingSession: RingingSession? = null
     private var foregroundAlarmId: Long? = null
@@ -89,12 +94,15 @@ class AlarmService : Service() {
         pendingDeliveryCount++
 
         val isSnoozeAlarm = intent.extras?.getBoolean(EXTRA_IS_SNOOZE_ALARM)
+        // E-ink fork: a ring cut off by process death, started again by RingResume:
+        val isResume = RingResume.isResumeIntent(intent)
 
         serviceScope.launch {
             handleDelivery(
                 alarmId = alarmId ?: 0,
                 isSnoozeAlarm = isSnoozeAlarm,
-                shouldStopService = shouldStopService
+                shouldStopService = shouldStopService,
+                isResume = isResume
             )
         }
 
@@ -104,7 +112,8 @@ class AlarmService : Service() {
     private suspend fun handleDelivery(
         alarmId: Long,
         isSnoozeAlarm: Boolean?,
-        shouldStopService: Boolean
+        shouldStopService: Boolean,
+        isResume: Boolean = false
     ) {
         if (shouldStopService) {
             stopDeliveryEarly(alarmId = alarmId, isAlarmMissed = true)
@@ -112,7 +121,9 @@ class AlarmService : Service() {
         }
 
         val alarm = alarmsRepository.getAlarm(alarmId = alarmId)
-        val verdict = alarmDeliveryValidator.validate(alarm = alarm, isSnoozeAlarm = isSnoozeAlarm)
+        // E-ink fork: a resumed ring skips the on-time check, its time has moved on (eink/ringing/RingResume.kt):
+        val verdict = if (isResume) AlarmDeliveryValidator.Verdict.Ring(waitMillis = 0)
+        else alarmDeliveryValidator.validate(alarm = alarm, isSnoozeAlarm = isSnoozeAlarm)
         // E-ink fork: diagnostics event log:
         AlarmEventLog.log(this, "DELIVERY") { DiagText.delivery(alarmId, alarm, isSnoozeAlarm, verdict) }
 
@@ -127,7 +138,16 @@ class AlarmService : Service() {
         // that happens on alarm launch does not schedule the very same occurrence again:
         if (verdict.waitMillis > 0) delay(verdict.waitMillis.milliseconds)
 
+        // E-ink fork: chain reset, or a resumed ring's last check (eink/ringing/EInkRingStart.kt):
+        if (!eInkRingStart.beforeRing(alarm, isSnoozeAlarm, isResume, isAnotherRingActive = ringingSession != null)) {
+            pendingDeliveryCount--
+            stopSelfIfIdle()
+            return
+        }
+
         beginRingingSession(session = ringingSessionFactory.create(alarm = alarm))
+        // E-ink fork: crash-safe "ring in progress" marker, on disk before anything else:
+        eInkRingStart.afterRingBegan(alarmId, isSnoozeAlarm, ringingSession?.isSilentTest == true, isResume)
 
         startAlarmRinging(alarmId = alarmId, isSnoozeAlarm = isSnoozeAlarm)
     }

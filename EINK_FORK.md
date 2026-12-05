@@ -28,11 +28,12 @@ The beacon and headphone methods work hands-free: while a code-protected alarm r
 
 **Allow all with Shizuku** on that screen grants all of these at once. Power-off guard depends on how Touch OS draws its power menu, so test it once. A hard reset (long-press) can't be blocked.
 
-**Alarms chain** (alarm editor → **Alarms chain**): up to 5 follow-up rings, each 3–30 min after you stop the previous one. Every ring needs the same proof again. The emergency task ends the chain.
+**Alarms chain** (alarm editor → **Alarms chain**): up to 5 follow-up rings, each 3–30 min after you stop the previous one. Every ring needs the same proof again. The emergency task ends the chain. Each new occurrence of the alarm starts its own chain.
 
 The fork also adds:
 - **Shizuku one-tap grants:** notifications, Bluetooth, full-screen alarms, the battery-optimization exemption, background running and the standby bucket.
 - **Alarm guard:** a quiet persistent notification plus a health check every 15 minutes. It re-registers alarms the firmware dropped.
+- **Ring resume:** if the app is killed while an alarm rings (Hisense cleaner, crash, update), that alarm rings again as soon as the app restarts: within 30 minutes of the first ring, at most 3 times. Stopping, snoozing or dismissing it ends this for good.
 - **E-ink theme:** pure black on white. Animations, ripples and screen transitions inside the app are off without Shizuku. For the rest of the system, set the 3 animation scales in Developer options to Off (or use the Shizuku button).
 - **Separate app id** (`com.sweak.qralarm.eink`), so it can be installed alongside upstream QRAlarm.
 

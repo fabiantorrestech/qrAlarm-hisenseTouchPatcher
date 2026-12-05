@@ -18,7 +18,8 @@ class StopAlarmRingingTest {
 
     private val stopAlarmRinging = StopAlarmRinging(
         alarmsRepository = alarmsRepository,
-        alarmScheduler = alarmScheduler
+        alarmScheduler = alarmScheduler,
+        context = mockk(relaxed = true)
     )
 
     @Test

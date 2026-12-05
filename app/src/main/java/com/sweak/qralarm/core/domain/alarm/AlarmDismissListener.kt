@@ -5,5 +5,8 @@ package com.sweak.qralarm.core.domain.alarm
  * alarms chain to schedule a follow-up ring.
  */
 interface AlarmDismissListener {
+    /** Told before DismissAlarm changes anything (e.g. to forget the ring in progress). */
+    suspend fun onAlarmDismissing(alarmId: Long, reason: DismissAlarm.Reason) {}
+
     suspend fun onAlarmDismissed(alarmId: Long, reason: DismissAlarm.Reason)
 }

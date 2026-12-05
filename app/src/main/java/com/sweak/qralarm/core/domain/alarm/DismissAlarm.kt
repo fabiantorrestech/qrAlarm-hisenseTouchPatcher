@@ -13,6 +13,8 @@ class DismissAlarm @Inject constructor(
     private val dismissListeners: Set<@JvmSuppressWildcards AlarmDismissListener> = emptySet()
 ) {
     suspend operator fun invoke(alarmId: Long, reason: Reason): Result {
+        // E-ink fork: e.g. the ring-resume marker is cleared before anything else happens:
+        dismissListeners.forEach { it.onAlarmDismissing(alarmId, reason) }
         val alarm = alarmsRepository.getAlarm(alarmId = alarmId)
 
         if (alarm == null) {
