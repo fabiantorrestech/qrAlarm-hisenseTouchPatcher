@@ -85,6 +85,9 @@ class AlarmReconciler @Inject constructor(
             } catch (exception: Exception) {
                 // e.g. SecurityException when exact alarms aren't allowed; try the others:
                 Log.w(TAG, "Couldn't reconcile alarm ${listedAlarm.alarmId}", exception)
+                AlarmEventLog.log(context, "RECONCILE_ALARM_FAILED") {
+                    "id=${listedAlarm.alarmId} error=${exception.javaClass.simpleName}"
+                }
                 failedCount++
             }
         }
@@ -159,10 +162,8 @@ class AlarmReconciler @Inject constructor(
         // Closer than this to now, a delivery may already be on its way: don't race it.
         private const val NEAR_NOW_MARGIN_MILLIS = 60_000L
 
-        // AlarmDeliveryValidator still rings a delivery up to 10 minutes late, and a thaw right
-        // after the alarm time starts this process together with that delivery; one extra minute
-        // of margin so a late ring is never turned into "missed".
-        private const val LATE_DELIVERY_WINDOW_MILLIS = 11 * 60_000L
+        // The validator's late limit plus a margin; see DeliveryTiming.
+        private const val LATE_DELIVERY_WINDOW_MILLIS = DeliveryTiming.RECONCILE_LATE_WINDOW_MS
 
         private const val UPCOMING_NOTIFICATION_LEAD_MILLIS = 2 * 60 * 60 * 1000L
     }

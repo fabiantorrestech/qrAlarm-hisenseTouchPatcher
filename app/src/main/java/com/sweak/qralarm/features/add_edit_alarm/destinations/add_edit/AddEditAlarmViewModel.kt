@@ -15,7 +15,7 @@ import com.sweak.qralarm.core.ui.model.AlarmRepeatingScheduleWrapper.AlarmRepeat
 import com.sweak.qralarm.core.ui.model.Code
 import com.sweak.qralarm.core.ui.model.PermissionsDialogState
 import com.sweak.qralarm.core.ui.permissions.RequiredPermissionsGate
-import com.sweak.qralarm.eink.alarm.pmConfirmationFor
+import com.sweak.qralarm.eink.alarm.PmConfirmationHandler
 import com.sweak.qralarm.features.add_edit_alarm.AlarmDraftHandle
 import com.sweak.qralarm.features.add_edit_alarm.model.AlarmDraft
 import com.sweak.qralarm.features.add_edit_alarm.util.AlarmDraftMapper
@@ -67,6 +67,16 @@ class AddEditAlarmViewModel @AssistedInject constructor(
     }
 
     private val uiState = MutableStateFlow(AddEditAlarmUiState())
+
+    // E-ink fork: "did you mean AM?" flow for PM times.
+    private val pmConfirmationHandler = PmConfirmationHandler(
+        uiState = uiState,
+        alarmDraftHandle = alarmDraftHandle,
+        alarmScheduleCalculator = alarmScheduleCalculator,
+        refreshAlarmCountdown = {
+            uiState.update { currentUiState -> currentUiState.withRefreshedAlarmCountdown() }
+        }
+    )
 
     val state: StateFlow<AddEditAlarmState> = combine(
         alarmDraftHandle.draft,
@@ -195,12 +205,7 @@ class AddEditAlarmViewModel @AssistedInject constructor(
                     when (decision) {
                         is RequiredPermissionsGate.Decision.Proceed -> {
                             // E-ink fork: a PM time asks "did you mean AM?" before saving.
-                            val pmConfirmation = pmConfirmationFor(currentDraft)
-                            if (pmConfirmation != null) {
-                                uiState.update { it.copy(pmConfirmation = pmConfirmation) }
-                            } else {
-                                setAlarm(currentDraft)
-                            }
+                            pmConfirmationHandler.saveOrAsk(currentDraft, { setAlarm(it) })
                             uiState.update { currentUiState ->
                                 currentUiState.copy(
                                     permissionsDialogState = PermissionsDialogState()
@@ -535,21 +540,14 @@ class AddEditAlarmViewModel @AssistedInject constructor(
 
             // E-ink fork: answers to the "did you mean AM?" dialog.
             is AddEditAlarmScreenUserEvent.PmConfirmChangeToAm -> viewModelScope.launch {
-                val pmConfirmation = uiState.value.pmConfirmation ?: return@launch
-                uiState.update { it.copy(pmConfirmation = null) }
-                changeDraftTimeTo(pmConfirmation.amHourOfDay, pmConfirmation.minute)
-                setAlarm(currentDraft)
+                pmConfirmationHandler.changeToAm({ currentDraft }, { setAlarm(it) })
             }
 
             is AddEditAlarmScreenUserEvent.PmConfirmKeep -> viewModelScope.launch {
-                if (uiState.value.pmConfirmation == null) return@launch
-                uiState.update { it.copy(pmConfirmation = null) }
-                setAlarm(currentDraft)
+                pmConfirmationHandler.keep({ currentDraft }, { setAlarm(it) })
             }
 
-            is AddEditAlarmScreenUserEvent.PmConfirmDismiss -> {
-                uiState.update { it.copy(pmConfirmation = null) }
-            }
+            is AddEditAlarmScreenUserEvent.PmConfirmDismiss -> pmConfirmationHandler.dismiss()
 
             is AddEditAlarmScreenUserEvent.ConfirmDiscardAlarmChanges,
             is AddEditAlarmScreenUserEvent.SaveAlarmClicked,
@@ -564,26 +562,6 @@ class AddEditAlarmViewModel @AssistedInject constructor(
             is AddEditAlarmScreenUserEvent.EInkBeaconClicked,
             is AddEditAlarmScreenUserEvent.DownloadCode -> Unit
         }
-    }
-
-    // E-ink fork: same draft update as AlarmTimeChanged, without the spinner debounce.
-    private fun changeDraftTimeTo(hourOfDay: Int, minute: Int) {
-        alarmDraftHandle.updateDraft { draft ->
-            draft.copy(alarmHourOfDay = hourOfDay, alarmMinute = minute)
-        }
-
-        alarmDraftHandle.updateDraft(countsAsUnsavedChange = false) { draft ->
-            draft.copy(
-                onlyOnceAlarmDateInMillis = alarmScheduleCalculator.resolveOnlyOnceAlarmDateInMillis(
-                    currentDateInMillis = draft.onlyOnceAlarmDateInMillis,
-                    hourOfDay = hourOfDay,
-                    minute = minute,
-                    isDateSticky = draft.isOnlyOnceAlarmDateSticky
-                )
-            )
-        }
-
-        uiState.update { currentUiState -> currentUiState.withRefreshedAlarmCountdown() }
     }
 
     private fun computeNextAlarmTimeInMillis(draft: AlarmDraft): Long? {

@@ -69,8 +69,10 @@ class AlarmsRepositoryImpl @Inject constructor(
     }
 
     override suspend fun setAlarmRunning(alarmId: Long, running: Boolean) {
-        // E-ink fork: a targeted column update instead of a whole-row read-then-write, so a stale
-        // caller can't roll back nextAlarmTime or flip a just-started ring (eink/ringing/RingResume.kt):
+        // E-ink fork: a targeted column update instead of a whole-row read-then-write, so this
+        // call itself can't roll back nextAlarmTime (eink/ringing/RingResume.kt). It does NOT
+        // protect the running flag from other writers: whole-row writers (SetAlarm /
+        // addOrEditAlarm, AlarmChain, AlarmDraftMapper) can still overwrite it with a stale value:
         alarmsDao.setAlarmRunning(alarmId = alarmId, running = running)
     }
 

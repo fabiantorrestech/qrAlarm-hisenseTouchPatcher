@@ -102,7 +102,7 @@ class CodeSheetBeaconViewModel @Inject constructor(
         viewModelScope.launch {
             settings.beaconConfig.collect { config -> _state.update { it.copy(beaconConfig = config) } }
         }
-        refreshStatus()
+        // No refreshStatus() here: BeaconCard's OnResume runs it when the screen first resumes.
     }
 
     /** Called on resume: Bluetooth permission, Bluetooth and Location may have changed outside the app. */

@@ -21,6 +21,7 @@ import com.sweak.qralarm.eink.shizuku.ShizukuGranter
 import com.sweak.qralarm.eink.ui.EInkMotion
 import com.sweak.qralarm.features.widget.QRAlarmWidgetUpdater
 import dagger.hilt.android.HiltAndroidApp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -106,7 +107,13 @@ class QRAlarmApplication : Application(), Configuration.Provider {
         applicationScope.launch(Dispatchers.IO) {
             try {
                 alarmReconciler.reconcile(reason = AlarmReconciler.REASON_PROCESS_START)
-            } catch (_: Exception) { /* the health check retries within 15 minutes */
+            } catch (exception: CancellationException) {
+                throw exception
+            } catch (exception: Exception) {
+                // The health check retries within 15 minutes.
+                AlarmEventLog.log(this@QRAlarmApplication, "RECONCILE_START_FAILED") {
+                    "error=${exception.javaClass.simpleName}"
+                }
             }
         }
     }

@@ -1,6 +1,7 @@
 package com.sweak.qralarm.alarm.service
 
 import com.sweak.qralarm.core.domain.alarm.Alarm
+import com.sweak.qralarm.eink.guard.DeliveryTiming
 import java.time.Clock
 import javax.inject.Inject
 
@@ -10,10 +11,9 @@ class AlarmDeliveryValidator @Inject constructor(
     fun validate(alarm: Alarm?, isSnoozeAlarm: Boolean?): Verdict {
         if (alarm == null) return Verdict.StopEarly
 
-        val scheduledTimeInMillis = when (isSnoozeAlarm) {
-            true -> alarm.snoozeConfig.nextSnoozedAlarmTimeInMillis
-            else -> alarm.nextAlarmTimeInMillis
-        } ?: return Verdict.Ring(waitMillis = 0)
+        // E-ink fork: shared with the reconciler, missed notice and early re-arm.
+        val scheduledTimeInMillis = DeliveryTiming.scheduledTimeInMillis(alarm, isSnoozeAlarm)
+            ?: return Verdict.Ring(waitMillis = 0)
         val launchDelayInMillis = clock.millis() - scheduledTimeInMillis
 
         if (launchDelayInMillis !in -EARLY_LAUNCH_TOLERANCE_MS..ABNORMAL_LAUNCH_TOLERANCE_MS) {
@@ -29,7 +29,7 @@ class AlarmDeliveryValidator @Inject constructor(
     }
 
     private companion object {
-        const val ABNORMAL_LAUNCH_TOLERANCE_MS = 10 * 60 * 1000L
-        const val EARLY_LAUNCH_TOLERANCE_MS = 5 * 1000L
+        const val ABNORMAL_LAUNCH_TOLERANCE_MS = DeliveryTiming.LATE_TOLERANCE_MS // E-ink fork
+        const val EARLY_LAUNCH_TOLERANCE_MS = DeliveryTiming.EARLY_TOLERANCE_MS // E-ink fork
     }
 }
