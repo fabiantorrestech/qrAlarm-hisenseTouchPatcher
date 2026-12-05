@@ -87,6 +87,7 @@ import com.sweak.qralarm.core.ui.model.AlarmPermission
 import com.sweak.qralarm.core.ui.model.AlarmRepeatingScheduleWrapper.AlarmRepeatingMode.ONLY_ONCE
 import com.sweak.qralarm.core.ui.toBidiIsolated
 import com.sweak.qralarm.eink.LocalDeviceHasCamera
+import com.sweak.qralarm.eink.alarm.ChainNeedsCodeSetting
 import com.sweak.qralarm.eink.alarm.DismissMethodSection
 import com.sweak.qralarm.eink.alarm.EInkAlarmEditorViewModel
 import com.sweak.qralarm.eink.alarm.EInkDisarmMethodsSection
@@ -608,6 +609,12 @@ private fun AddEditAlarmScreenContent(
                                 bottom = MaterialTheme.space.mediumLarge
                             )
                     ) {
+                        val codeToggleTitle = if (hasCamera) {
+                            stringResource(R.string.require_code_to_stop)
+                        } else {
+                            stringResource(R.string.use_qr_bar_code)
+                        }
+
                         ToggleSetting(
                             isChecked = state.draft.isCodeEnabled,
                             onCheckedChange = {
@@ -615,13 +622,18 @@ private fun AddEditAlarmScreenContent(
                                     AddEditAlarmScreenUserEvent.CodeEnabledChanged(isEnabled = it)
                                 )
                             },
-                            title = if (hasCamera) {
-                                stringResource(R.string.require_code_to_stop)
-                            } else {
-                                stringResource(R.string.use_qr_bar_code)
-                            },
+                            title = codeToggleTitle,
                             compactHeight = true
                         )
+
+                        // E-ink fork: the chain only re-rings alarms that need a code; say so
+                        // (greyed out, doesn't open the chain page) instead of hiding the row.
+                        if (!state.draft.isCodeEnabled) {
+                            ChainNeedsCodeSetting(
+                                codeToggleTitle = codeToggleTitle,
+                                chainedRings = state.draft.einkOptions.chainDelaysMinutes.size
+                            )
+                        }
 
                         // E-ink fork: no camera, so no QR codes to assign. Choose per alarm how it
                         // can be stopped; the printed code sheet always works.
