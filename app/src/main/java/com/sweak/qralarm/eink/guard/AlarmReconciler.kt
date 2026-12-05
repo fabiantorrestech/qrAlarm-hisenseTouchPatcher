@@ -53,8 +53,10 @@ class AlarmReconciler @Inject constructor(
         var skippedCount = 0
         var failedCount = 0
 
+        // A dropped resume resets its alarm's running flag here, before the loop looks at it.
+        var resumedAlarmId: Long? = null
         try {
-            alarmScheduleLock.withLock {
+            resumedAlarmId = alarmScheduleLock.withLock {
                 ringResume.resumeIfNeeded(isProcessStart = reason == REASON_PROCESS_START)
             }
         } catch (exception: CancellationException) {
@@ -64,6 +66,11 @@ class AlarmReconciler @Inject constructor(
         }
 
         alarmsRepository.getAllAlarms().first().forEach { listedAlarm ->
+            // Being resumed: like a ringing alarm, its next registration comes from that ring.
+            if (listedAlarm.alarmId == resumedAlarmId) {
+                skippedCount++
+                return@forEach
+            }
             try {
                 val outcome = alarmScheduleLock.withLock { reconcileAlarm(listedAlarm.alarmId) }
                 when (outcome) {

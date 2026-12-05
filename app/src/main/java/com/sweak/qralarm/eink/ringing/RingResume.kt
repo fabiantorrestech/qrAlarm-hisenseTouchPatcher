@@ -33,7 +33,13 @@ import kotlin.math.abs
  *
  * - [resumeIfNeeded]: called by AlarmReconciler, under AlarmScheduleLock, on process start and
  *   from the 15-minute health check. Decides, bumps the resume count and starts AlarmService.
- * - [shouldResumeNow] / [onRingStarted]: AlarmService's side, right before and after a ring begins.
+ * - [shouldResumeNow] / [onRingStarted]: AlarmService's side (via [EInkRingStart]), right before
+ *   and after a ring begins.
+ * - [isResumePending]: MainViewModel leaves a running alarm alone while its ring is about to be
+ *   resumed (after a force-stop, opening the app is what starts the process).
+ *
+ * The marker is the only thing that decides: every legitimate end of a ring (StopAlarmRinging,
+ * DismissAlarm) clears it before it changes anything, so the alarm's running flag isn't consulted.
  *
  * A resumed ring goes through AlarmService like a real delivery (StartAlarmRinging included, which
  * is idempotent for a ring that already started), only without the on-time check, so stopping,
@@ -52,33 +58,33 @@ class RingResume @Inject constructor(
     private var lastResumeRequestElapsed: Long? = null
 
     /**
-     * Runs under AlarmScheduleLock. [isProcessStart] is false for the health check, which only
-     * matters for not asking twice: a health check right after this process resumed a ring (the
-     * worker itself can be what started the process) waits for that ring instead.
+     * Runs under AlarmScheduleLock. Returns the id of the alarm whose ring was resumed, so the
+     * reconciler leaves that alarm to the resumed ring, or null. [isProcessStart] is only logged:
+     * one request per 2 minutes per process, so the process-start and health-check runs of one
+     * process start (the worker itself can be what started the process) count as one resume.
      */
-    suspend fun resumeIfNeeded(isProcessStart: Boolean) {
-        val marker = RingInProgressMarker.read(context) ?: return
+    suspend fun resumeIfNeeded(isProcessStart: Boolean): Long? {
+        val marker = RingInProgressMarker.read(context) ?: return null
 
         // Something rings in this process: the marker is that ring's (each ring start rewrites
         // it), or about to be replaced by it.
-        if (alarmServiceRingingState.isAnyAlarmRinging) return
+        if (alarmServiceRingingState.isAnyAlarmRinging) return null
 
         val lastRequest = lastResumeRequestElapsed
-        if (!isProcessStart && lastRequest != null &&
+        if (lastRequest != null &&
             SystemClock.elapsedRealtime() - lastRequest < RECENT_RESUME_REQUEST_MILLIS
         ) {
-            return
+            return null
         }
 
         val alarm = alarmsRepository.getAlarm(alarmId = marker.alarmId)
+        // Checked again after the read: a ring that began meanwhile owns the marker now.
+        if (alarmServiceRingingState.isAnyAlarmRinging) return null
+
         val dropReason = dropReason(marker, alarm)
         if (dropReason != null) {
-            RingInProgressMarker.clear(context, by = "resume_dropped")
-            AlarmEventLog.log(context, "RING_RESUME_DROPPED") {
-                "id=${marker.alarmId} reason=$dropReason since=${DiagStorage.isoLocal(marker.startedAtMillis)} " +
-                        "resumes=${marker.resumeCount}"
-            }
-            return
+            drop(marker, alarm, dropReason)
+            return null
         }
 
         val resumes = marker.resumeCount + 1
@@ -91,15 +97,29 @@ class RingResume @Inject constructor(
                     "isSnooze=${marker.isSnoozeAlarm} silent=${marker.isSilent} " +
                     "trigger=${if (isProcessStart) "process_start" else "health_check"} via=$via"
         }
+        return marker.alarmId
+    }
+
+    /**
+     * Forgets the ring for good. Nothing rings in this process, so the alarm's running flag is
+     * reset too (as MainViewModel would on opening the app): a running alarm is skipped by the
+     * reconciler, so its next occurrence or snooze would otherwise never be re-armed.
+     */
+    private suspend fun drop(marker: RingInProgressMarker.Marker, alarm: Alarm?, reason: String) {
+        RingInProgressMarker.clear(context, by = "resume_dropped")
+        cancelFallback()
+        val resetsRunning = alarm?.isAlarmRunning == true
+        if (resetsRunning) alarmsRepository.setAlarmRunning(alarmId = marker.alarmId, running = false)
+        AlarmEventLog.log(context, "RING_RESUME_DROPPED") {
+            "id=${marker.alarmId} reason=$reason since=${DiagStorage.isoLocal(marker.startedAtMillis)} " +
+                    "resumes=${marker.resumeCount} runningReset=${if (resetsRunning) "yes" else "no"}"
+        }
     }
 
     private fun dropReason(marker: RingInProgressMarker.Marker, alarm: Alarm?): String? {
         if (alarm == null) return "alarm_gone"
         if (marker.resumeCount >= MAX_RESUMES) return "max_resumes"
-        if (abs(clock.millis() - marker.startedAtMillis) > MAX_RING_AGE_MILLIS) return "too_old"
-        // Every stop goes through StopAlarmRinging, which clears this first (MainViewModel also
-        // resets it once nothing rings and the app is opened):
-        if (!alarm.isAlarmRunning) return "not_running"
+        if (!isYoungEnough(marker)) return "too_old"
         // Snoozed or chained after this ring started: that ring takes over.
         val snoozeTime = alarm.snoozeConfig.nextSnoozedAlarmTimeInMillis
         if (alarm.snoozeConfig.isAlarmSnoozed && snoozeTime != null &&
@@ -115,14 +135,28 @@ class RingResume @Inject constructor(
         return null
     }
 
+    private fun isYoungEnough(marker: RingInProgressMarker.Marker): Boolean =
+        abs(clock.millis() - marker.startedAtMillis) <= MAX_RING_AGE_MILLIS
+
+    /**
+     * MainViewModel, before it resets a running alarm that nothing rings: true while that alarm's
+     * ring can still be resumed, so the reset would race the resume (or land on the resumed ring).
+     * The reconciler resets it itself once the resume is dropped.
+     */
+    fun isResumePending(alarmId: Long): Boolean {
+        val marker = RingInProgressMarker.read(context) ?: return false
+        return marker.alarmId == alarmId && marker.resumeCount < MAX_RESUMES && isYoungEnough(marker)
+    }
+
     /**
      * Starts AlarmService directly. Android 12+ can refuse that from the background (no battery
      * optimization exemption); then an exact alarm clock a second from now starts it instead,
      * which is always allowed to start a foreground service. Its PendingIntent has its own request
-     * code, so the alarm's own registration is left alone.
+     * code, so the alarm's own registration is left alone; it is cancelled once the resumed ring
+     * starts or is no longer wanted ([cancelFallback]).
      */
     private fun startResumedRing(marker: RingInProgressMarker.Marker): String {
-        val intent = Intent(context, AlarmService::class.java).apply {
+        val intent = resumeIntent().apply {
             putExtra(AlarmService.EXTRA_ALARM_ID, marker.alarmId)
             putExtra(AlarmService.EXTRA_IS_SNOOZE_ALARM, marker.isSnoozeAlarm)
             putExtra(EXTRA_IS_RESUME, true)
@@ -159,31 +193,55 @@ class RingResume @Inject constructor(
         }
     }
 
+    /** Cancels the fallback alarm clock of [startResumedRing], if one was set. Never throws. */
+    private fun cancelFallback() {
+        try {
+            // Extras aren't part of a PendingIntent's identity, so the bare intent finds it:
+            val servicePendingIntent = PendingIntent.getForegroundService(
+                context,
+                RESUME_REQUEST_CODE,
+                resumeIntent(),
+                PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
+            ) ?: return
+            context.getSystemService(AlarmManager::class.java).cancel(servicePendingIntent)
+            servicePendingIntent.cancel()
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun resumeIntent() = Intent(context, AlarmService::class.java)
+
     /**
      * AlarmService, main thread, right before a resumed ring would begin (no suspension point in
      * between). False if it must not ring: another ring is on, or the marker was cleared or
      * replaced since the resume was asked for (stopped or dismissed meanwhile).
      */
-    fun shouldResumeNow(alarm: Alarm?, isAnotherRingActive: Boolean): Boolean {
+    fun shouldResumeNow(alarm: Alarm, isAnotherRingActive: Boolean): Boolean {
         val marker = RingInProgressMarker.read(context)
         val skipReason = when {
-            alarm == null -> "alarm_gone"
             isAnotherRingActive -> "already_ringing"
             marker == null || marker.alarmId != alarm.alarmId -> "marker_gone"
             else -> null
         }
         if (skipReason != null) {
-            AlarmEventLog.log(context, "RING_RESUME_SKIPPED", "id=${alarm?.alarmId ?: "-"} reason=$skipReason")
+            cancelFallback()
+            AlarmEventLog.log(context, "RING_RESUME_SKIPPED", "id=${alarm.alarmId} reason=$skipReason")
             return false
         }
         // A ring that was silent stays silent, even if the silent test window ended meanwhile:
-        if (marker?.isSilent == true) silentTestMode.forceSilentNextRing(alarmId = alarm!!.alarmId)
+        if (marker?.isSilent == true) silentTestMode.forceSilentNextRing(alarmId = alarm.alarmId)
         return true
     }
 
-    /** AlarmService, right after a ring began: writes the marker (a resumed ring keeps its own). */
+    /**
+     * AlarmService, right after a ring began: writes the marker. A resumed ring keeps its own
+     * marker, and the fallback alarm clock, if one was set, is no longer needed.
+     */
     fun onRingStarted(alarmId: Long, isSnoozeAlarm: Boolean?, isSilent: Boolean, isResume: Boolean) {
-        if (isResume) return
+        if (isResume) {
+            cancelFallback()
+            return
+        }
         RingInProgressMarker.write(
             context,
             RingInProgressMarker.Marker(

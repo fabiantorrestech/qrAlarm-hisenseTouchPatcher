@@ -69,11 +69,9 @@ class AlarmsRepositoryImpl @Inject constructor(
     }
 
     override suspend fun setAlarmRunning(alarmId: Long, running: Boolean) {
-        alarmsDao.getAlarm(alarmId = alarmId).firstOrNull()?.let { alarmEntity ->
-            alarmsDao.upsertAlarm(
-                alarmEntity = alarmEntity.copy(isAlarmRunning = running)
-            )
-        }
+        // E-ink fork: a targeted column update instead of a whole-row read-then-write, so a stale
+        // caller can't roll back nextAlarmTime or flip a just-started ring (eink/ringing/RingResume.kt):
+        alarmsDao.setAlarmRunning(alarmId = alarmId, running = running)
     }
 
     override suspend fun setAlarmSnoozed(alarmId: Long, snoozed: Boolean) {

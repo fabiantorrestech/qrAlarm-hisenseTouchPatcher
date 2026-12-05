@@ -3,8 +3,8 @@ package com.sweak.qralarm.alarm.service
 import com.sweak.qralarm.eink.disarm.HandsFreeDisarmRunner
 import com.sweak.qralarm.sync.SyncCoordinator
 import com.sweak.qralarm.eink.ringing.EInkRingingGuard
+import com.sweak.qralarm.eink.ringing.EInkRingStart
 import com.sweak.qralarm.eink.ringing.RingResume
-import com.sweak.qralarm.eink.chain.AlarmChain
 import com.sweak.qralarm.eink.diag.AlarmEventLog
 import com.sweak.qralarm.eink.diag.DiagText
 import com.sweak.qralarm.eink.missed.MissedAlarmNotifier
@@ -65,12 +65,9 @@ class AlarmService : Service() {
     // E-ink fork: reports deliveries that came too late to ring:
     @Inject
     lateinit var missedAlarmNotifier: MissedAlarmNotifier
-    // E-ink fork: crash-safe "ring in progress" marker and resume:
+    // E-ink fork: chain reset, ring resume and its crash-safe marker around a ring start:
     @Inject
-    lateinit var ringResume: RingResume
-    // E-ink fork: a fresh occurrence starts its own alarms chain:
-    @Inject
-    lateinit var alarmChain: AlarmChain
+    lateinit var eInkRingStart: EInkRingStart
 
     private var ringingSession: RingingSession? = null
     private var foregroundAlarmId: Long? = null
@@ -124,13 +121,7 @@ class AlarmService : Service() {
         }
 
         val alarm = alarmsRepository.getAlarm(alarmId = alarmId)
-        // E-ink fork: a resumed ring skips the on-time check (its time has moved on), and nothing
-        // may suspend between this check and beginRingingSession (eink/ringing/RingResume.kt):
-        if (isResume && !ringResume.shouldResumeNow(alarm, isAnotherRingActive = ringingSession != null)) {
-            pendingDeliveryCount--
-            stopSelfIfIdle()
-            return
-        }
+        // E-ink fork: a resumed ring skips the on-time check, its time has moved on (eink/ringing/RingResume.kt):
         val verdict = if (isResume) AlarmDeliveryValidator.Verdict.Ring(waitMillis = 0)
         else alarmDeliveryValidator.validate(alarm = alarm, isSnoozeAlarm = isSnoozeAlarm)
         // E-ink fork: diagnostics event log:
@@ -147,13 +138,18 @@ class AlarmService : Service() {
         // that happens on alarm launch does not schedule the very same occurrence again:
         if (verdict.waitMillis > 0) delay(verdict.waitMillis.milliseconds)
 
+        // E-ink fork: chain reset, or a resumed ring's last check (eink/ringing/EInkRingStart.kt):
+        if (!eInkRingStart.beforeRing(alarm, isSnoozeAlarm, isResume, isAnotherRingActive = ringingSession != null)) {
+            pendingDeliveryCount--
+            stopSelfIfIdle()
+            return
+        }
+
         beginRingingSession(session = ringingSessionFactory.create(alarm = alarm))
         // E-ink fork: crash-safe "ring in progress" marker, on disk before anything else:
-        ringResume.onRingStarted(alarmId, isSnoozeAlarm, ringingSession?.isSilentTest == true, isResume)
+        eInkRingStart.afterRingBegan(alarmId, isSnoozeAlarm, ringingSession?.isSilentTest == true, isResume)
 
         startAlarmRinging(alarmId = alarmId, isSnoozeAlarm = isSnoozeAlarm)
-        // E-ink fork: a fresh occurrence drops chain progress left by an earlier one:
-        alarmChain.onRingStarted(alarmId = alarmId, isSnoozeAlarm = isSnoozeAlarm)
     }
 
     private suspend fun stopDeliveryEarly(alarmId: Long, isAlarmMissed: Boolean) {

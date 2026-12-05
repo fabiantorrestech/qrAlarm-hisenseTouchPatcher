@@ -12,6 +12,10 @@ interface AlarmsDao {
     @Upsert
     suspend fun upsertAlarm(alarmEntity: AlarmEntity): Long
 
+    // E-ink fork: one column only, so a row read earlier can't be written back over a ring start:
+    @Query("UPDATE alarm SET isAlarmRunning = :running WHERE alarmId = :alarmId")
+    suspend fun setAlarmRunning(alarmId: Long, running: Boolean)
+
     @Query("SELECT * FROM alarm")
     fun getAllAlarms(): Flow<List<AlarmEntity>>
 

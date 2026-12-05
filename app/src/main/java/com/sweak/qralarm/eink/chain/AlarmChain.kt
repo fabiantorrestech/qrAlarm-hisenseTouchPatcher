@@ -32,18 +32,21 @@ class AlarmChain @Inject constructor(
 ) : AlarmDismissListener {
 
     /**
-     * Called by AlarmService once a ring started. A fresh occurrence (not a snooze or chain
+     * Called by AlarmService (via EInkRingStart) right before a delivered ring begins, so no stop
+     * of this ring can have written progress yet. A fresh occurrence (not a snooze or chain
      * re-ring, which are both isSnooze=true) starts its own chain: progress left behind by an
      * earlier occurrence whose chain never finished (e.g. a re-ring killed mid-ring, so its stop
-     * never ran) would otherwise end this one's chain at once. A resumed ring passes its original
-     * isSnooze, so a resumed chain re-ring keeps its progress.
+     * never ran) would otherwise end this one's chain at once. Not called for a resumed ring: its
+     * first part already did this. Serialized with the chain's own read-write-arm step.
      */
-    suspend fun onRingStarted(alarmId: Long, isSnoozeAlarm: Boolean?) {
+    suspend fun onFreshRingStarting(alarmId: Long, isSnoozeAlarm: Boolean?) {
         if (isSnoozeAlarm != false) return
         try {
-            val stale = settings.getChainProgress(alarmId) ?: return
-            settings.setChainProgress(alarmId, null)
-            AlarmEventLog.log(context, "CHAIN_RESET", "id=$alarmId nextIndex=${stale.nextIndex}")
+            alarmScheduleLock.withLock {
+                val stale = settings.getChainProgress(alarmId) ?: return@withLock
+                settings.setChainProgress(alarmId, null)
+                AlarmEventLog.log(context, "CHAIN_RESET", "id=$alarmId nextIndex=${stale.nextIndex}")
+            }
         } catch (exception: CancellationException) {
             throw exception
         } catch (_: Exception) { /* settings unreadable: never break a ring for this */

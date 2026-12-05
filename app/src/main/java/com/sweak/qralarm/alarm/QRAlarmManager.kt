@@ -22,7 +22,6 @@ import com.sweak.qralarm.core.domain.alarm.AlarmScheduler
 import com.sweak.qralarm.core.ui.getTimeString
 import com.sweak.qralarm.eink.diag.AlarmEventLog
 import com.sweak.qralarm.eink.diag.DiagStorage
-import com.sweak.qralarm.eink.ringing.RingInProgressMarker
 
 class QRAlarmManager(
     private val alarmManager: AlarmManager,
@@ -59,8 +58,6 @@ class QRAlarmManager(
     }
 
     override fun stopRinging() {
-        // E-ink fork: a stopped ring must never be resumed after a process death:
-        RingInProgressMarker.clear(context, by = "stop")
         AlarmService.stopRinging(context = context)
     }
 

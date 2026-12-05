@@ -12,6 +12,7 @@ import com.sweak.qralarm.core.domain.user.ShouldShowWhatsNew
 import com.sweak.qralarm.core.domain.user.UserDataRepository
 import com.sweak.qralarm.core.domain.user.WHATS_NEW_VERSION_CODE
 import com.sweak.qralarm.eink.DeviceProfile
+import com.sweak.qralarm.eink.ringing.RingResume
 import com.sweak.qralarm.features.emergency.settings.util.EMERGENCY_AVAILABLE_REQUIRED_MATCHES
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
@@ -33,7 +34,9 @@ class MainViewModel @Inject constructor(
     private val rescheduleAlarms: RescheduleAlarms,
     private val shouldShowWhatsNew: ShouldShowWhatsNew,
     private val migrateCustomRingtonesToDeviceProtectedStorage: MigrateCustomRingtonesToDeviceProtectedStorage,
-    private val deviceProfile: DeviceProfile
+    private val deviceProfile: DeviceProfile,
+    // E-ink fork: a ring cut off by process death is resumed, not reset:
+    private val ringResume: RingResume
 ) : ViewModel() {
 
     private var _state = MutableStateFlow(MainActivityState())
@@ -99,7 +102,10 @@ class MainViewModel @Inject constructor(
             alarms.firstOrNull { alarm ->
                 alarm.isAlarmRunning || alarm.snoozeConfig.isAlarmSnoozed
             }?.let { activeAlarm ->
-                if (activeAlarm.isAlarmRunning && !alarmRingingState.isAnyAlarmRinging) {
+                // E-ink fork: not while its ring is about to be resumed (eink/ringing/RingResume.kt):
+                if (activeAlarm.isAlarmRunning && !alarmRingingState.isAnyAlarmRinging &&
+                    !ringResume.isResumePending(alarmId = activeAlarm.alarmId)
+                ) {
                     alarmsRepository.setAlarmRunning(
                         alarmId = activeAlarm.alarmId,
                         running = false
