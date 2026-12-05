@@ -80,13 +80,26 @@ object RingInProgressMarker {
         }
     }
 
+    /**
+     * A marker that stays on disk can resume a ring that was meant to end, so a failed commit()
+     * is retried once and then logged (the in-memory copy is already cleared, so a retry still
+     * writes, and RingResume's own checks, such as not_running, are the last line).
+     */
     private fun clearLocked(context: Context, by: String) {
+        var alarmId: Long? = null
         try {
             val prefs = prefs(context)
             if (!prefs.contains(KEY_ALARM_ID)) return
-            val alarmId = prefs.getLong(KEY_ALARM_ID, 0L)
-            prefs.edit().clear().commit()
-            AlarmEventLog.log(context, "RING_MARKER_CLEARED", "id=$alarmId by=$by")
+            alarmId = prefs.getLong(KEY_ALARM_ID, 0L)
+            val isCleared = prefs.edit().clear().commit() || prefs.edit().clear().commit()
+            if (isCleared) {
+                AlarmEventLog.log(context, "RING_MARKER_CLEARED", "id=$alarmId by=$by")
+                return
+            }
+        } catch (_: Exception) {
+        }
+        try {
+            AlarmEventLog.log(context, "RING_MARKER_CLEAR_FAILED", "id=${alarmId ?: "-"} by=$by")
         } catch (_: Exception) {
         }
     }

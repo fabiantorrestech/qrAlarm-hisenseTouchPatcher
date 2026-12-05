@@ -38,8 +38,9 @@ import kotlin.math.abs
  * - [isResumePending]: MainViewModel leaves a running alarm alone while its ring is about to be
  *   resumed (after a force-stop, opening the app is what starts the process).
  *
- * The marker is the only thing that decides: every legitimate end of a ring (StopAlarmRinging,
- * DismissAlarm) clears it before it changes anything, so the alarm's running flag isn't consulted.
+ * Every legitimate end of a ring (StopAlarmRinging, DismissAlarm) clears the marker before it
+ * changes anything; the alarm's running flag still backs that up (a stop or edit whose marker
+ * clear failed), which is why MainViewModel must not reset it while a resume is pending.
  *
  * A resumed ring goes through AlarmService like a real delivery (StartAlarmRinging included, which
  * is idempotent for a ring that already started), only without the on-time check, so stopping,
@@ -120,6 +121,10 @@ class RingResume @Inject constructor(
         if (alarm == null) return "alarm_gone"
         if (marker.resumeCount >= MAX_RESUMES) return "max_resumes"
         if (!isYoungEnough(marker)) return "too_old"
+        // Stopped or edited mid-ring (a marker whose clear didn't reach the disk). MainViewModel
+        // leaves a resumable alarm's flag alone, so running=false means exactly that. Accepted
+        // cost: a kill in the few ms between the marker write and StartAlarmRinging is dropped and the reconciler reports it missed.
+        if (!alarm.isAlarmRunning) return "not_running"
         // Snoozed or chained after this ring started: that ring takes over.
         val snoozeTime = alarm.snoozeConfig.nextSnoozedAlarmTimeInMillis
         if (alarm.snoozeConfig.isAlarmSnoozed && snoozeTime != null &&
