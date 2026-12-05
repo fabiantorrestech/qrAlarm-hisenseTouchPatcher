@@ -86,7 +86,7 @@ fun AlarmsChainSettingsScreen(
                 Text(
                     text = "After you stop this alarm it rings again after each delay below, " +
                             "so going back to bed doesn't work. Each ring needs the same proof " +
-                            "as the first (code sheet, beacon or earbuds). The emergency task " +
+                            "as the first (its code, beacon or earbuds). The emergency task " +
                             "ends the chain. The chain works only while the alarm requires a " +
                             "code to stop.",
                     style = MaterialTheme.typography.bodyLarge,
