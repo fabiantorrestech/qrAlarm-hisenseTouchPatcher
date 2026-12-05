@@ -17,6 +17,7 @@ import com.sweak.qralarm.eink.alarm.EInkAlarmOptions
 import com.sweak.qralarm.eink.codesheet.CodeSheet
 import com.sweak.qralarm.eink.settings.EInkSettingsRepository
 import com.sweak.qralarm.eink.ringing.EInkRingingGuard
+import com.sweak.qralarm.eink.ringing.RunningFlagCheck
 import dagger.Lazy
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -71,6 +72,8 @@ class SyncCoordinator @Inject constructor(
     private val disableAlarm: DisableAlarm,
     private val deleteAlarm: DeleteAlarm,
     private val ringingGuard: EInkRingingGuard,
+    // A running flag only counts while that alarm really rings (stale flags are cleared):
+    private val runningFlagCheck: RunningFlagCheck,
     private val einkSettings: EInkSettingsRepository,
     private val clock: Clock
 ) {
@@ -513,7 +516,7 @@ class SyncCoordinator @Inject constructor(
         if (alarmId != null) {
             val alarm = alarmsRepository.getAlarm(alarmId)
             // Never delete an alarm while it rings; it'll be removed on the next settings sync.
-            if (alarm?.isAlarmRunning == true) return
+            if (alarm != null && runningFlagCheck.isReallyRunning(alarm, by = "sync_delete")) return
             if (alarm != null) deleteAlarm(alarmId)
         }
         store.update {
@@ -564,7 +567,9 @@ class SyncCoordinator @Inject constructor(
         val alarm = alarmsRepository.getAlarm(alarmId) ?: return
         // A ringing or snoozed alarm keeps its current schedule; the new settings apply from its
         // next occurrence.
-        if (alarm.isAlarmRunning || alarm.snoozeConfig.isAlarmSnoozed) return
+        if (runningFlagCheck.isReallyRunning(alarm, by = "sync_reschedule") ||
+            alarm.snoozeConfig.isAlarmSnoozed
+        ) return
         if (alarm.isAlarmEnabled) {
             setAlarm(alarmId = alarmId, isReschedulingMissedAlarm = false)
         } else {
