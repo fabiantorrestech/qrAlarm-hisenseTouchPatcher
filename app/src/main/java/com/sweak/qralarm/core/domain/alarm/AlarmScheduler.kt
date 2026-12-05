@@ -3,7 +3,8 @@ package com.sweak.qralarm.core.domain.alarm
 interface AlarmScheduler {
     fun setAlarm(alarmId: Long, alarmTimeInMillis: Long, isSnoozeAlarm: Boolean)
 
-    fun stopRinging()
+    // E-ink fork: the alarm whose ring to stop; a ring of another alarm is left alone:
+    fun stopRinging(alarmId: Long)
 
     fun cancelAlarm(alarmId: Long)
 

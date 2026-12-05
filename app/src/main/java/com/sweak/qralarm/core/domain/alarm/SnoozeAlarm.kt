@@ -1,6 +1,8 @@
 package com.sweak.qralarm.core.domain.alarm
 
 import com.sweak.qralarm.eink.guard.AlarmScheduleLock
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import java.time.Clock
 import java.time.ZonedDateTime
 import javax.inject.Inject
@@ -12,12 +14,16 @@ class SnoozeAlarm @Inject constructor(
     private val clock: Clock,
     private val alarmScheduleLock: AlarmScheduleLock
 ) {
-    // E-ink fork: serialized with AlarmReconciler, see eink/guard/AlarmScheduleLock.kt:
+    // E-ink fork: serialized with AlarmReconciler, see eink/guard/AlarmScheduleLock.kt, and run to
+    // the end even if the caller is cancelled (e.g. the alarm screen's view model cleared on a
+    // ring takeover), so the snooze is never written without being armed:
     suspend operator fun invoke(
         alarmId: Long,
         isReschedulingCurrentOrMissedSnooze: Boolean
-    ): Result = alarmScheduleLock.withLock {
-        snoozeAlarmLocked(alarmId, isReschedulingCurrentOrMissedSnooze)
+    ): Result = withContext(NonCancellable) {
+        alarmScheduleLock.withLock {
+            snoozeAlarmLocked(alarmId, isReschedulingCurrentOrMissedSnooze)
+        }
     }
 
     private suspend fun snoozeAlarmLocked(

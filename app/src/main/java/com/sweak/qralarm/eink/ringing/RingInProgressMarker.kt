@@ -73,6 +73,33 @@ object RingInProgressMarker {
         synchronized(lock) { clearLocked(context, by) }
     }
 
+    /**
+     * Writes [new] only if the marker on disk is still [expected] (same alarm, start and resume
+     * count), in one step. False if it was cleared or replaced meanwhile (stopped, or a newer
+     * ring): then nothing is written.
+     */
+    fun replaceIfUnchanged(context: Context, expected: Marker, new: Marker): Boolean =
+        synchronized(lock) {
+            if (!isUnchanged(context, expected)) return false
+            write(context, new)
+            true
+        }
+
+    /** Clears the marker only if it is still [expected]; a newer ring's marker is left alone. */
+    fun clearIfUnchanged(context: Context, expected: Marker, by: String): Boolean =
+        synchronized(lock) {
+            if (!isUnchanged(context, expected)) return false
+            clearLocked(context, by)
+            true
+        }
+
+    private fun isUnchanged(context: Context, expected: Marker): Boolean {
+        val current = read(context) ?: return false
+        return current.alarmId == expected.alarmId &&
+                current.startedAtMillis == expected.startedAtMillis &&
+                current.resumeCount == expected.resumeCount
+    }
+
     /** Clears the marker only if it is for [alarmId]. */
     fun clearIfFor(context: Context, alarmId: Long, by: String) {
         synchronized(lock) {

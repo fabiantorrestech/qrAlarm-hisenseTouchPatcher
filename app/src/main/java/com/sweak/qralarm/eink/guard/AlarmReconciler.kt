@@ -8,6 +8,7 @@ import com.sweak.qralarm.core.domain.alarm.AlarmsRepository
 import com.sweak.qralarm.core.domain.alarm.RescheduleAlarms
 import com.sweak.qralarm.eink.diag.AlarmEventLog
 import com.sweak.qralarm.eink.ringing.RingResume
+import com.sweak.qralarm.eink.ringing.RunningFlagCheck
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
@@ -42,6 +43,7 @@ class AlarmReconciler @Inject constructor(
     private val rescheduleAlarms: RescheduleAlarms,
     private val alarmScheduleLock: AlarmScheduleLock,
     private val ringResume: RingResume,
+    private val runningFlagCheck: RunningFlagCheck,
     private val clock: Clock
 ) {
     // One reconcile at a time; a second caller waits for the first to finish, then runs.
@@ -97,8 +99,9 @@ class AlarmReconciler @Inject constructor(
     private suspend fun reconcileAlarm(alarmId: Long): Outcome {
         val alarm = alarmsRepository.getAlarm(alarmId = alarmId) ?: return Outcome.SKIPPED
 
-        // Ringing right now: its next registration comes from dismiss/snooze.
-        if (alarm.isAlarmRunning) return Outcome.SKIPPED
+        // Ringing right now: its next registration comes from dismiss/snooze. A running flag
+        // that outlived its ring is cleared, and the alarm reconciled like any other:
+        if (runningFlagCheck.isReallyRunning(alarm, by = "reconcile")) return Outcome.SKIPPED
 
         // A snooze shares the alarm's PendingIntent, so a snoozed alarm is only ever handled at
         // its snooze time, never at its regular time:

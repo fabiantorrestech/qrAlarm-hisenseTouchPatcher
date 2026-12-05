@@ -89,7 +89,12 @@ class RingResume @Inject constructor(
         }
 
         val resumes = marker.resumeCount + 1
-        RingInProgressMarker.write(context, marker.copy(resumeCount = resumes))
+        // Compare-and-set: a stop (StopAlarmRinging, not under AlarmScheduleLock) or a new ring
+        // that changed the marker during the read above wins, and nothing is resumed:
+        if (!RingInProgressMarker.replaceIfUnchanged(context, marker, marker.copy(resumeCount = resumes))) {
+            AlarmEventLog.log(context, "RING_RESUME_SKIPPED", "id=${marker.alarmId} reason=marker_changed")
+            return null
+        }
         lastResumeRequestElapsed = SystemClock.elapsedRealtime()
 
         val via = startResumedRing(marker)
@@ -107,7 +112,11 @@ class RingResume @Inject constructor(
      * reconciler, so its next occurrence or snooze would otherwise never be re-armed.
      */
     private suspend fun drop(marker: RingInProgressMarker.Marker, alarm: Alarm?, reason: String) {
-        RingInProgressMarker.clear(context, by = "resume_dropped")
+        // Only the marker that was read: a newer ring's marker (and its running flag) stays.
+        if (!RingInProgressMarker.clearIfUnchanged(context, marker, by = "resume_dropped")) {
+            AlarmEventLog.log(context, "RING_RESUME_SKIPPED", "id=${marker.alarmId} reason=marker_changed")
+            return
+        }
         cancelFallback()
         val resetsRunning = alarm?.isAlarmRunning == true
         if (resetsRunning) alarmsRepository.setAlarmRunning(alarmId = marker.alarmId, running = false)

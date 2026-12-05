@@ -117,6 +117,17 @@ class EInkRingingGuard @Inject constructor(
         }
     }
 
+    /**
+     * [stop], but only while [alarmId] is the one ringing (or nothing is). For callers acting on
+     * one alarm (its screen, hands-free, sync): if another alarm took over the ring meanwhile, its
+     * guards stay on.
+     */
+    fun stopFor(alarmId: Long) {
+        val ringing = _ringingAlarm.value
+        if (ringing != null && ringing.alarmId != alarmId) return
+        stop()
+    }
+
     /** Call before the ringing session stops; puts back everything [start] changed. */
     fun stop() {
         enforceJob?.cancel()

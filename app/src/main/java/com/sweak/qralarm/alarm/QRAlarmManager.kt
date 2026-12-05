@@ -57,8 +57,8 @@ class QRAlarmManager(
         AlarmEventLog.log(context, "ALARM_SET") { "id=$alarmId time=${DiagStorage.isoLocal(alarmTimeInMillis)} isSnooze=$isSnoozeAlarm" }
     }
 
-    override fun stopRinging() {
-        AlarmService.stopRinging(context = context)
+    override fun stopRinging(alarmId: Long) {
+        AlarmService.stopRinging(context = context, alarmId = alarmId)
     }
 
     override fun scheduleUpcomingAlarmNotification(

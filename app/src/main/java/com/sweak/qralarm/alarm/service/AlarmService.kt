@@ -5,9 +5,11 @@ import com.sweak.qralarm.sync.SyncCoordinator
 import com.sweak.qralarm.eink.ringing.EInkRingingGuard
 import com.sweak.qralarm.eink.ringing.EInkRingStart
 import com.sweak.qralarm.eink.ringing.RingResume
+import com.sweak.qralarm.eink.ringing.RingTakeover
 import com.sweak.qralarm.eink.diag.AlarmEventLog
 import com.sweak.qralarm.eink.diag.DiagText
 import com.sweak.qralarm.eink.missed.MissedAlarmNotifier
+import com.sweak.qralarm.eink.guard.EarlyDeliveryRearm
 import android.app.ForegroundServiceStartNotAllowedException
 import android.app.Service
 import android.content.Context
@@ -68,6 +70,12 @@ class AlarmService : Service() {
     // E-ink fork: chain reset, ring resume and its crash-safe marker around a ring start:
     @Inject
     lateinit var eInkRingStart: EInkRingStart
+    // E-ink fork: an early delivery re-arms its alarm instead of advancing it:
+    @Inject
+    lateinit var earlyDeliveryRearm: EarlyDeliveryRearm
+    // E-ink fork: finishes off a ring that another alarm took over:
+    @Inject
+    lateinit var ringTakeover: RingTakeover
 
     private var ringingSession: RingingSession? = null
     private var foregroundAlarmId: Long? = null
@@ -78,6 +86,8 @@ class AlarmService : Service() {
         lastStartId = startId
 
         if (intent.action == ACTION_STOP_RINGING) {
+            // E-ink fork: a stop for another alarm than the one ringing (it was taken over) is ignored:
+            if (isStopForAnotherAlarm(intent)) return START_NOT_STICKY
             stopRinging()
             return START_NOT_STICKY
         }
@@ -128,6 +138,12 @@ class AlarmService : Service() {
         AlarmEventLog.log(this, "DELIVERY") { DiagText.delivery(alarmId, alarm, isSnoozeAlarm, verdict) }
 
         if (alarm == null || verdict !is AlarmDeliveryValidator.Verdict.Ring) {
+            // E-ink fork: an early delivery is re-armed for its real time, not advanced (eink/guard/EarlyDeliveryRearm.kt):
+            if (alarm != null && earlyDeliveryRearm.rearmIfEarly(alarm, isSnoozeAlarm)) {
+                pendingDeliveryCount--
+                stopSelfIfIdle()
+                return
+            }
             // E-ink fork: a delivery that came too late is reported, not dropped silently:
             if (alarm != null) missedAlarmNotifier.reportIfLate(alarm, isSnoozeAlarm)
             stopDeliveryEarly(alarmId = alarmId, isAlarmMissed = false)
@@ -145,6 +161,7 @@ class AlarmService : Service() {
             return
         }
 
+        val replacedAlarmId = ringingSession?.alarm?.alarmId // E-ink fork: see RingTakeover.
         beginRingingSession(
             session = ringingSessionFactory.create(alarm = alarm),
             // E-ink fork: sync matches a resumed ring by its original start:
@@ -154,6 +171,8 @@ class AlarmService : Service() {
         eInkRingStart.afterRingBegan(alarmId, isSnoozeAlarm, ringingSession?.isSilentTest == true, isResume)
 
         startAlarmRinging(alarmId = alarmId, isSnoozeAlarm = isSnoozeAlarm)
+        // E-ink fork: the ring this one took over: running flag and resume marker cleared:
+        ringTakeover.onRingReplaced(replacedAlarmId = replacedAlarmId, newAlarmId = alarmId)
     }
 
     private suspend fun stopDeliveryEarly(alarmId: Long, isAlarmMissed: Boolean) {
@@ -199,6 +218,18 @@ class AlarmService : Service() {
         handsFreeDisarmRunner.start(session.alarm)
         // Phone <-> Touch sync: listen for this ring being stopped on the other device:
         syncCoordinator.onRingStarted(session.alarm, session.isSilentTest, resumedRingStartedAt)
+    }
+
+    // E-ink fork: a stop names its alarm; one for an alarm that no longer rings must not end the
+    // ring of the alarm that took over from it:
+    private fun isStopForAnotherAlarm(intent: Intent): Boolean {
+        if (!intent.hasExtra(EXTRA_ALARM_ID)) return false
+        val stopForAlarmId = intent.getLongExtra(EXTRA_ALARM_ID, 0L)
+        val ringingAlarmId = ringingSession?.alarm?.alarmId ?: return false
+        if (stopForAlarmId == ringingAlarmId) return false
+
+        AlarmEventLog.log(this, "RING_STOP_IGNORED", "stopFor=$stopForAlarmId ringing=$ringingAlarmId")
+        return true
     }
 
     private fun stopRinging() {
@@ -270,10 +301,12 @@ class AlarmService : Service() {
         const val EXTRA_IS_SNOOZE_ALARM = "isSnoozeAlarm"
         private const val ACTION_STOP_RINGING = "com.sweak.qralarm.STOP_RINGING"
 
-        fun stopRinging(context: Context) {
+        fun stopRinging(context: Context, alarmId: Long) {
             try {
                 context.startService(
-                    Intent(context, AlarmService::class.java).setAction(ACTION_STOP_RINGING)
+                    Intent(context, AlarmService::class.java)
+                        .setAction(ACTION_STOP_RINGING)
+                        .putExtra(EXTRA_ALARM_ID, alarmId) // E-ink fork: see isStopForAnotherAlarm.
                 )
             } catch (_: IllegalStateException) {
                 context.stopService(Intent(context, AlarmService::class.java))
