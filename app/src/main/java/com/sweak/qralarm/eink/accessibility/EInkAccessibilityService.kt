@@ -8,6 +8,7 @@ import android.content.Intent
 import android.graphics.Path
 import android.graphics.Rect
 import android.hardware.display.DisplayManager
+import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
@@ -55,9 +56,10 @@ import javax.inject.Inject
  *    (soft reboot, 2026-12-04): "Error receiving broadcast Intent { act=CLOSE_SYSTEM_DIALOGS } in
  *    GlobalActionsEpdVerticalView$3 ... IllegalArgumentException: View=GlobalActionsEpdVerticalView
  *    not attached to window manager". A dismissed power menu leaves that receiver behind.
- * 2. Then check the alarm screen is in front; if not, start it and re-check a few times. A burst
- *    of window events joins the running sequence instead of being dropped, so the alarm can't be
- *    left hidden by a debounce.
+ * 2. Then check the alarm screen is in front; if not (and no phone call is active), start it and
+ *    re-check a few times. During a call it waits for the call to end. A burst of window events
+ *    joins the running sequence instead of being dropped, so the alarm can't be left hidden by a
+ *    debounce.
  */
 @AndroidEntryPoint
 class EInkAccessibilityService : AccessibilityService() {
@@ -92,6 +94,8 @@ class EInkAccessibilityService : AccessibilityService() {
         var backRetriesLeft = 0
         var bringBackAttemptsLeft = MAX_BRING_BACK_ATTEMPTS
         var bringBackAttemptsMade = 0
+        /** ALARM_BRING_BACK_SKIPPED reason=in_call was logged for this sequence. */
+        var isInCallSkipLogged = false
     }
 
     override fun onServiceConnected() {
@@ -335,6 +339,18 @@ class EInkAccessibilityService : AccessibilityService() {
             sequence = null
             return
         }
+        if (isPhoneCallActive()) {
+            // Never pull the alarm screen over a call (ringing, answered or VoIP). The sequence
+            // waits without using attempts and brings the alarm back as usual once the call ends.
+            if (!current.isInCallSkipLogged) {
+                current.isInCallSkipLogged = true
+                AlarmEventLog.log(this, "ALARM_BRING_BACK_SKIPPED") {
+                    "alarmId=${current.alarmId} reason=in_call trigger=${current.reason}"
+                }
+            }
+            handler.postDelayed(guardStep, IN_CALL_RECHECK_MILLIS)
+            return
+        }
         if (current.bringBackAttemptsLeft <= 0) {
             AlarmEventLog.log(this, "ALARM_BRING_BACK_GAVE_UP") {
                 "alarmId=${current.alarmId} reason=${current.reason} " +
@@ -476,6 +492,25 @@ class EInkAccessibilityService : AccessibilityService() {
         null
     }
 
+    /**
+     * Whether a phone or VoIP call is ringing or in progress, from the audio mode: needs no
+     * permission (the call state API would need READ_PHONE_STATE, which the app doesn't hold).
+     * The alarm's own sound never changes the mode.
+     */
+    private fun isPhoneCallActive(): Boolean = try {
+        when (getSystemService(AudioManager::class.java)?.mode) {
+            AudioManager.MODE_RINGTONE,
+            AudioManager.MODE_IN_CALL,
+            AudioManager.MODE_IN_COMMUNICATION,
+            AudioManager.MODE_CALL_SCREENING,
+            AudioManager.MODE_CALL_REDIRECT,
+            AudioManager.MODE_COMMUNICATION_REDIRECT -> true
+            else -> false
+        }
+    } catch (_: Exception) {
+        false
+    }
+
     /** Null when started, else the error. */
     private fun startAlarmScreen(alarmId: Long): String? = try {
         startActivity(
@@ -570,6 +605,8 @@ class EInkAccessibilityService : AccessibilityService() {
         /** Bring-back attempts per sequence, BRING_BACK_RECHECK_MILLIS apart (about 2 s). */
         private const val MAX_BRING_BACK_ATTEMPTS = 3
         private const val BRING_BACK_RECHECK_MILLIS = 700L
+        /** How often a sequence waiting out a phone call checks whether the call ended. */
+        private const val IN_CALL_RECHECK_MILLIS = 5_000L
 
         private val IGNORED_PACKAGES = setOf(SYSTEM_UI_PACKAGE, "android")
         private val POWER_MENU_CLASS_HINTS = listOf("GlobalActions", "PowerMenu", "ShutDown")
