@@ -211,12 +211,13 @@ fun SyncSetupSection() {
                 ) { Text("Join with pasted code") }
             } else {
                 Text(
-                    "✓ Paired · group ${status.groupId?.take(6)} · ${status.linkedAlarms} alarms linked",
+                    "✓ Paired · group ${status.groupId?.take(6)}" +
+                            if (status.serverUrl != null) " · ${status.linkedAlarms} alarms linked" else "",
                     fontWeight = FontWeight.Bold
                 )
                 Text(
                     when {
-                        status.serverUrl == null -> "✗ No home server: ring stops sync over Bluetooth only, alarm settings don't sync."
+                        status.serverUrl == null -> "No home server: alarms set to the same minute on both devices are linked; only stop and snooze are shared, not settings."
                         status.lastServerError != null -> "✗ Server ${status.serverUrl}: ${status.lastServerError}"
                         status.lastServerContactAt != null -> "✓ Server ${status.serverUrl}, last contact " +
                                 DateUtils.getRelativeTimeSpanString(status.lastServerContactAt)

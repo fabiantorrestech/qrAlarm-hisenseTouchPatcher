@@ -31,7 +31,12 @@ data class SyncState(
     val lastServerError: String? = null,
     val lastRemoteEventAt: Long? = null,
     /** [codeSheetKey] of the code sheet last sent to or received from the other device. */
-    val sharedCodeSheetKey: String? = null
+    val sharedCodeSheetKey: String? = null,
+    /**
+     * Shared id -> when this device's last stopped or snoozed ring of it started. Keeps a message
+     * about that ring from also stopping its snooze or chain re-ring.
+     */
+    val lastEndedRingStarts: Map<String, Long> = emptyMap()
 ) {
     val pairing: SyncPairing? get() = pairingUri?.let { SyncPairing.parse(it) }
 }

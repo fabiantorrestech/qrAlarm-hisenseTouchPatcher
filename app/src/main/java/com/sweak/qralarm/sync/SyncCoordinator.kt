@@ -49,7 +49,8 @@ import javax.inject.Singleton
  * - Stopping or snoozing a ring on one stops / snoozes the same ring on the other (server long
  *   poll while ringing, plus a BLE advert for when there is no network).
  * - Linked alarms share their time, days and settings (through the server). How each device
- *   stops an alarm stays on that device (doc/adr/0002).
+ *   stops an alarm stays on that device (doc/adr/0002). Without a server, alarms set to the same
+ *   minute on both devices are linked, and only stop / snooze is shared (doc/adr/0004).
  * - Both devices use the same printed code sheet; it travels encrypted (doc/adr/0003).
  *
  * Safety: a sync message can only stop or snooze a ring that is already happening here, for the
@@ -72,7 +73,13 @@ class SyncCoordinator @Inject constructor(
     private val einkSettings: EInkSettingsRepository,
     private val clock: Clock
 ) {
-    data class LocalRing(val alarmId: Long, val syncId: String?, val startedAt: Long)
+    data class LocalRing(
+        val alarmId: Long,
+        val syncId: String?,
+        val startedAt: Long,
+        /** When this device's last stopped or snoozed ring of the same alarm started. */
+        val previousStartedAt: Long? = null
+    )
 
     data class Status(
         val isPaired: Boolean = false,
@@ -154,7 +161,13 @@ class SyncCoordinator @Inject constructor(
         val job = scope.launch {
             val state = store.get()
             val pairing = state.pairing ?: return@launch
-            val ring = LocalRing(alarm.alarmId, state.links[alarm.alarmId], clock.millis())
+            val ringSyncId = ringSyncId(pairing, state, alarm)
+            val ring = LocalRing(
+                alarmId = alarm.alarmId,
+                syncId = ringSyncId,
+                startedAt = clock.millis(),
+                previousStartedAt = ringSyncId?.let { state.lastEndedRingStarts[it] }
+            )
             currentRing.value = ring
             val syncId = ring.syncId ?: return@launch
 
@@ -168,6 +181,34 @@ class SyncCoordinator @Inject constructor(
             launch { scanBleWhileRinging(pairing, syncId, ring) }
         }
         ringJob = job
+    }
+
+    /**
+     * With a server, the id the server sync gave the alarm (none yet means no sync for this ring).
+     * Without one, the alarm's time of day, so same-minute alarms match (doc/adr/0004).
+     */
+    private fun ringSyncId(pairing: SyncPairing, state: SyncState, alarm: Alarm): String? =
+        if (pairing.serverUrl == null) {
+            SyncProtocol.timeSyncId(alarm.alarmHourOfDay, alarm.alarmMinute)
+        } else {
+            state.links[alarm.alarmId]
+        }
+
+    /** Remembers when [ring] started, so messages about it can't stop its snooze or chain re-ring. */
+    private suspend fun rememberEndedRing(ring: LocalRing) {
+        val syncId = ring.syncId ?: return
+        val now = clock.millis()
+        try {
+            store.update { state ->
+                val starts = (state.lastEndedRingStarts + (syncId to ring.startedAt))
+                    .filterValues { now - it <= SyncProtocol.MAX_RING_EVENT_AGE_MILLIS }
+                state.copy(lastEndedRingStarts = starts)
+            }
+        } catch (exception: CancellationException) {
+            throw exception
+        } catch (_: Exception) {
+            // Only the window check is left then; never let this block a stop or a message.
+        }
     }
 
     /** Called by AlarmService when the ring stops for any reason. */
@@ -210,12 +251,14 @@ class SyncCoordinator @Inject constructor(
             )
             store.markHandled(event.id)
             BlePacket.encode(pairing, event)?.let { ble.advertise(it, BLE_ADVERT_MILLIS) }
+            rememberEndedRing(ring)
             postWithRetries(pairing, event)
         }
     }
 
     /** Wi-Fi may still be waking up next to a ringing alarm: keep trying for a few minutes. */
     private suspend fun postWithRetries(pairing: SyncPairing, event: SyncEvent) {
+        if (pairing.serverUrl == null) return // Bluetooth-only pairing: nothing to post to
         repeat(POST_ATTEMPTS) { attempt ->
             if (postQuietly(pairing, event)) return
             delay(if (attempt < 3) 2_000L else 10_000L)
@@ -272,7 +315,7 @@ class SyncCoordinator @Inject constructor(
     /** Stops or snoozes the local ring if [event] is about the very same ring. */
     private suspend fun tryApplyToRing(event: SyncEvent) {
         val ring = currentRing.value ?: return
-        if (!SyncProtocol.appliesToLocalRing(event, ring.syncId, ring.startedAt)) return
+        if (!SyncProtocol.appliesToLocalRing(event, ring.syncId, ring.startedAt, ring.previousStartedAt)) return
 
         withContext(NonCancellable) {
             applyMutex.withLock {
@@ -305,6 +348,7 @@ class SyncCoordinator @Inject constructor(
                     ringingGuard.stop()
                     ringingGuard.signalExternalStop(ring.alarmId)
                     stopAlarmRinging(alarmId = ring.alarmId)
+                    rememberEndedRing(ring)
                 } finally {
                     applyingRemote -= ring.alarmId
                 }

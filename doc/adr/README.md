@@ -5,6 +5,7 @@
 
 | ADR | Title | Status | Supersedes |
 | --- | --- | --- | --- |
+| [0004](0004-match-rings-by-alarm-time-when-paired-without-a-server.md) | Match rings by alarm time when paired without a server | Proposed | — |
 | [0003](0003-share-the-code-sheet-encrypted-through-the-sync-server.md) | Share the code sheet encrypted through the sync server | Accepted | — |
 | [0002](0002-keep-dismiss-criteria-per-device.md) | Keep dismiss criteria per device | Accepted | — |
 | [0001](0001-record-architecture-decisions.md) | Record architecture decisions | Accepted | — |

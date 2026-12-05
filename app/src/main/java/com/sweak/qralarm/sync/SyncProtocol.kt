@@ -261,20 +261,40 @@ object SyncProtocol {
         "qralarmsync/v1\n$groupId\n$body".toByteArray()
 
     /**
+     * The shared id of a ring when the pairing has no server (doc/adr/0004): alarms set to the
+     * same minute on both devices count as one alarm. Snooze and chain re-rings keep their
+     * alarm's id. Built without String.format so both devices get the same ASCII digits whatever
+     * their locale. The "t" prefix keeps it apart from server-assigned UUIDs.
+     */
+    fun timeSyncId(alarmHourOfDay: Int, alarmMinute: Int): String =
+        "t" + alarmHourOfDay.toString().padStart(2, '0') + alarmMinute.toString().padStart(2, '0')
+
+    /**
      * The safety rule: a remote stop / snooze only applies to the ring happening here if both
      * rings belong to the same linked alarm and started within [SAME_RING_WINDOW_MILLIS]. A sync
      * message can never start, delay or skip a ring on its own.
+     *
+     * Snooze (from 2 min) and chain (from 3 min) re-rings start inside that window, and a BLE
+     * advert keeps going for minutes, so a message about the previous ring could also stop the
+     * re-ring. [previousLocalRingStartedAt] (when this device's last stopped or snoozed ring of
+     * the same alarm started) prevents that: the message must be nearer to this ring than to that one.
      */
     fun appliesToLocalRing(
         event: SyncEvent,
         localSyncId: String?,
-        localRingStartedAt: Long?
+        localRingStartedAt: Long?,
+        previousLocalRingStartedAt: Long? = null
     ): Boolean {
         if (!event.isRingEvent) return false
         if (localSyncId == null || localRingStartedAt == null) return false
         if (event.syncId != localSyncId) return false
         val remoteStartedAt = event.ringStartedAt ?: return false
-        return abs(remoteStartedAt - localRingStartedAt) <= SAME_RING_WINDOW_MILLIS
+        val distance = abs(remoteStartedAt - localRingStartedAt)
+        if (distance > SAME_RING_WINDOW_MILLIS) return false
+        if (previousLocalRingStartedAt != null &&
+            abs(remoteStartedAt - previousLocalRingStartedAt) < distance
+        ) return false
+        return true
     }
 }
 
