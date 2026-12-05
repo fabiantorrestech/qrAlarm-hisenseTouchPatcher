@@ -24,7 +24,7 @@ import javax.inject.Singleton
 
 /**
  * Keeps alarms alive on firmware that kills background apps: a persistent foreground service
- * while any alarm is enabled, plus a 15-minute WorkManager check that re-arms alarms the system
+ * while any alarm is enabled, snoozed or ringing, plus a 15-minute WorkManager check that re-arms alarms the system
  * dropped (e.g. after a force stop by a "battery saver"; see [AlarmReconciler]).
  */
 @Singleton
@@ -33,10 +33,16 @@ class AlarmGuard @Inject constructor(
     private val alarmsRepository: AlarmsRepository,
     private val settings: EInkSettingsRepository
 ) {
-    /** Emits whether the guard service should currently run. */
+    /**
+     * Emits whether the guard service should currently run: while an alarm is guarded, and also
+     * while one rings. A one-time alarm is switched off when it rings, and AlarmService isn't
+     * sticky, so without the guard nothing would restart the process to resume that ring
+     * (eink/ringing/RingResume.kt). A stale running flag is cleared by RunningFlagCheck at the
+     * next reconcile (process start, health check), which then lets the guard stop.
+     */
     fun shouldRunFlow(): Flow<Boolean> =
         combine(alarmsRepository.getAllAlarms(), settings.isGuardServiceEnabled) { alarms, enabled ->
-            enabled && alarms.any { it.isGuarded() }
+            enabled && alarms.any { it.isGuarded() || it.isAlarmRunning }
         }.distinctUntilChanged()
 
     suspend fun sync() {

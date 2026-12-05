@@ -82,7 +82,7 @@ class QRAlarmApplication : Application(), Configuration.Provider {
     }
 
     /**
-     * E-ink fork: keeps the guard service running whenever an alarm is enabled or snoozed, and
+     * E-ink fork: keeps the guard service running whenever an alarm is enabled, snoozed or ringing, and
      * quietly re-applies Shizuku grants if the firmware revoked any of them.
      */
     private fun startEInkGuard() {
