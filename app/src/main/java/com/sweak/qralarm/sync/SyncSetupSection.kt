@@ -174,11 +174,11 @@ fun SyncSetupSection() {
             Text("Sync with your other device", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             Text(
                 "Stop or snooze an alarm on the phone and it stops on the Touch too, and the other " +
-                        "way round. Alarm times and settings stay the same on both; how each " +
+                        "way round. With a home server, alarm times and settings also stay the same on " +
+                        "both; without one, give the alarm the same time on both devices. How each " +
                         "device stops an alarm (QR, code sheet, beacon…) is set on that device. " +
-                        "Uses your home " +
-                        "server when it's reachable and Bluetooth when it isn't. If sync fails, " +
-                        "both alarms simply ring."
+                        "Uses your home server when it's reachable and Bluetooth when it isn't. " +
+                        "If sync fails, both alarms simply ring."
             )
 
             val status = state.status

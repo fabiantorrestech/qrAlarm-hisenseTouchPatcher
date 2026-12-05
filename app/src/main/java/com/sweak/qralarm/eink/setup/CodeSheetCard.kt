@@ -62,8 +62,9 @@ fun CodeSheetCard(
             fontWeight = FontWeight.Bold
         )
         Text(
-            "Paired devices share one sheet: it's sent encrypted through the home " +
-                    "server, and a new sheet made on either device replaces it on both."
+            "With a home server, paired devices share one sheet: it's sent encrypted " +
+                    "through the server, and a new sheet made on either device replaces it on " +
+                    "both. Without one, each device keeps its own sheet."
         )
         Button(onClick = viewModel::onGenerateClicked, modifier = Modifier.fillMaxWidth()) {
             Text(if (state.sheetId == null) "Generate code sheet" else "Generate a new sheet")
