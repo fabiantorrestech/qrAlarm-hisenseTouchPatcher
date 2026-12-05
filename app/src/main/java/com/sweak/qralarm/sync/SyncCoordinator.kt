@@ -84,6 +84,8 @@ class SyncCoordinator @Inject constructor(
 
     data class Status(
         val isPaired: Boolean = false,
+        /** A saved pairing is ignored because a test build made it for a release one, or the reverse. */
+        val isPairingKindMismatch: Boolean = false,
         val groupId: String? = null,
         val serverUrl: String? = null,
         val lastServerContactAt: Long? = null,
@@ -122,6 +124,7 @@ class SyncCoordinator @Inject constructor(
                 store.state.collectLatest { state ->
                     _status.value = Status(
                         isPaired = state.pairing != null,
+                        isPairingKindMismatch = state.isPairingKindMismatch,
                         groupId = state.pairing?.groupId,
                         serverUrl = state.pairing?.serverUrl,
                         lastServerContactAt = state.lastServerContactAt,

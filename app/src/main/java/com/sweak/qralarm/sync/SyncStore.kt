@@ -4,6 +4,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
+import com.sweak.qralarm.BuildConfig
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -38,7 +39,18 @@ data class SyncState(
      */
     val lastEndedRingStarts: Map<String, Long> = emptyMap()
 ) {
-    val pairing: SyncPairing? get() = pairingUri?.let { SyncPairing.parse(it) }
+    /** The saved pairing, whichever kind of build made it. */
+    val storedPairing: SyncPairing? get() = pairingUri?.let { SyncPairing.parse(it) }
+
+    /**
+     * The pairing to sync with: null when not paired, and also when the saved pairing is for the
+     * other kind of build (test vs release, see [SyncPairing.isTest]), so a debug twin paired
+     * before that check existed can't stop the owner's real alarm. The saved code is kept.
+     */
+    val pairing: SyncPairing? get() = storedPairing?.takeIf { it.isTest == BuildConfig.DEBUG }
+
+    /** A pairing is saved but belongs to the other kind of build, so it is ignored. */
+    val isPairingKindMismatch: Boolean get() = storedPairing != null && pairing == null
 }
 
 @Serializable

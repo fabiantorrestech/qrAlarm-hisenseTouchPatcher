@@ -42,6 +42,7 @@ import androidx.lifecycle.viewModelScope
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
+import com.sweak.qralarm.BuildConfig
 import com.sweak.qralarm.core.ui.compose_util.OnResume
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -182,6 +183,17 @@ fun SyncSetupSection() {
 
             val status = state.status
             if (!status.isPaired) {
+                if (status.isPairingKindMismatch) {
+                    Text(
+                        if (BuildConfig.DEBUG) {
+                            "✗ The saved pairing is from a release build, so this test build ignores it."
+                        } else {
+                            "✗ The saved pairing is from a test build, so this app ignores it."
+                        },
+                        fontWeight = FontWeight.Bold
+                    )
+                    TextButton(onClick = viewModel::unpair, enabled = !state.isBusy) { Text("Unpair") }
+                }
                 Text("Not paired.", fontWeight = FontWeight.Bold)
                 Text("On ONE device (the Touch Lite is easiest): enter the server address if you have one, then tap Create pairing code. On the other device: scan it with the camera app, or paste it below.")
                 OutlinedTextField(
