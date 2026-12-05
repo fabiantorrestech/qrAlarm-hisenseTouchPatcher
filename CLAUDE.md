@@ -17,7 +17,7 @@ Fork of QRAlarm (GPL-3.0, Kotlin, Jetpack Compose, Hilt, Room, DataStore, WorkMa
 - Send build output to a log file outside the repo, e.g. `> $env:TEMP\qralarm-build.log 2>&1`, then read only errors or the tail.
 - `local.properties` (gitignored, holds `sdk.dir`) must exist in every worktree: copy it from the main checkout.
 - JDK 21 on PATH; compileSdk 37.1, minSdk 26, targetSdk 37.
-- Silent test mode (alarms ring with no sound, vibration or volume/ringer/DND change; the debug twin is always silent): `adb shell content call --uri content://<appId>.diag --method silent_test --arg 120` (minutes, 0 = off, max 720).
+- Silent test mode (alarms ring with no sound, vibration or volume/ringer/DND change; the debug twin is always silent): `adb shell content call --uri content://<appId>.diag --method silent_test --arg 120` (minutes, 0 = off, max 720). A release build's silent test rings don't sync (no stop sent or applied); the twin syncs only with test-build pairings.
 - Event log + alarm state: `adb shell content call --uri content://<appId>.diag --method dump` (also logcat tag `QRAlarmDiag`). Code: `eink/diag/`.
 
 ## Code map (fork code lives under `app/src/main/java/com/sweak/qralarm/`)
