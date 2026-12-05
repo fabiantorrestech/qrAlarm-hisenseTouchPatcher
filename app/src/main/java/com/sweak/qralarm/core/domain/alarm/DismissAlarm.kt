@@ -1,7 +1,9 @@
 package com.sweak.qralarm.core.domain.alarm
 
 import com.sweak.qralarm.core.domain.user.UserDataRepository
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 class DismissAlarm @Inject constructor(
@@ -12,7 +14,12 @@ class DismissAlarm @Inject constructor(
     // E-ink fork: the alarms chain listens here; empty in upstream's tests.
     private val dismissListeners: Set<@JvmSuppressWildcards AlarmDismissListener> = emptySet()
 ) {
-    suspend operator fun invoke(alarmId: Long, reason: Reason): Result {
+    // E-ink fork: runs to the end even if the caller is cancelled (e.g. the alarm screen's view
+    // model cleared on a ring takeover), so the alarm is never left half rescheduled:
+    suspend operator fun invoke(alarmId: Long, reason: Reason): Result =
+        withContext(NonCancellable) { dismiss(alarmId, reason) }
+
+    private suspend fun dismiss(alarmId: Long, reason: Reason): Result {
         // E-ink fork: e.g. the ring-resume marker is cleared before anything else happens:
         dismissListeners.forEach { it.onAlarmDismissing(alarmId, reason) }
         val alarm = alarmsRepository.getAlarm(alarmId = alarmId)

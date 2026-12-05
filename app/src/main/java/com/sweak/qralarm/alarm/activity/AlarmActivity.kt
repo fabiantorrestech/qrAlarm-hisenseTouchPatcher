@@ -128,41 +128,41 @@ class AlarmActivity : FragmentActivity() {
                     stores = alarmScreenViewModelStores,
                     isChangingConfigurations = { isChangingConfigurations }
                 ) {
-                val startRoute = AlarmRoute(idOfAlarm = screenAlarmId)
-                val navigationState = rememberNavigationState(
-                    startRoute = startRoute,
-                    topLevelRoutes = setOf(startRoute)
-                )
-                val navigator = remember { Navigator(navigationState) }
+                    val startRoute = AlarmRoute(idOfAlarm = screenAlarmId)
+                    val navigationState = rememberNavigationState(
+                        startRoute = startRoute,
+                        topLevelRoutes = setOf(startRoute)
+                    )
+                    val navigator = remember { Navigator(navigationState) }
 
-                // E-ink fork: "SILENT TEST" bar while this ring is silent:
-                SilentTestFrame(bannerText = silentTestBanner) {
-                AlarmNavContent(
-                    navigationState = navigationState,
-                    navigator = navigator,
-                    isTransient = !isLaunchedFromMainActivity,
-                    onStopAlarm = { finishAlarm(screenAlarmId) },
-                    onSnoozeAlarm = { finishSnoozedAlarm(screenAlarmId) },
-                    onAlarmDisabledWithCode = { uriStringToTryToOpen ->
-                        if (uriStringToTryToOpen == null) {
-                            finishAlarm(
-                                screenAlarmId,
-                                onRingingStopped = {
-                                    navigator.goBack()
-                                    delay(ALARM_CONFIRMATION_DISPLAY_DURATION)
-                                }
-                            )
-                        } else {
-                            finishAlarmAndOpenUri(
-                                finishingAlarmId = screenAlarmId,
-                                uriString = uriStringToTryToOpen,
-                                onUnlockCancelled = { navigator.goBack() }
-                            )
-                        }
-                    },
-                    onEmergencyTaskCompleted = { finishAlarm(screenAlarmId) }
-                )
-                }
+                    // E-ink fork: "SILENT TEST" bar while this ring is silent:
+                    SilentTestFrame(bannerText = silentTestBanner) {
+                    AlarmNavContent(
+                        navigationState = navigationState,
+                        navigator = navigator,
+                        isTransient = !isLaunchedFromMainActivity,
+                        onStopAlarm = { finishAlarm(screenAlarmId) },
+                        onSnoozeAlarm = { finishSnoozedAlarm(screenAlarmId) },
+                        onAlarmDisabledWithCode = { uriStringToTryToOpen ->
+                            if (uriStringToTryToOpen == null) {
+                                finishAlarm(
+                                    screenAlarmId,
+                                    onRingingStopped = {
+                                        navigator.goBack()
+                                        delay(ALARM_CONFIRMATION_DISPLAY_DURATION)
+                                    }
+                                )
+                            } else {
+                                finishAlarmAndOpenUri(
+                                    finishingAlarmId = screenAlarmId,
+                                    uriString = uriStringToTryToOpen,
+                                    onUnlockCancelled = { navigator.goBack() }
+                                )
+                            }
+                        },
+                        onEmergencyTaskCompleted = { finishAlarm(screenAlarmId) }
+                    )
+                    }
                 }
                }
               }
@@ -246,7 +246,6 @@ class AlarmActivity : FragmentActivity() {
         val newAlarmId = intent.extras?.getLong(EXTRA_ALARM_ID) ?: 0L
         if (newAlarmId == 0L || newAlarmId == alarmId) return false
 
-        setIntent(intent)
         switchToAlarm(
             newAlarmId = newAlarmId,
             isRelaunch = intent.extras?.getBoolean(EXTRA_IS_RELAUNCH) == true,
@@ -293,6 +292,13 @@ class AlarmActivity : FragmentActivity() {
         this.isRelaunch = isRelaunch
         isAlarmFinishing = false
         alarmId = newAlarmId
+        // A configuration change recreates the screen from its intent: it must name the new alarm.
+        setIntent(
+            Intent(intent)
+                .putExtra(EXTRA_ALARM_ID, newAlarmId)
+                .putExtra(EXTRA_LAUNCHED_FROM_MAIN_ACTIVITY, isLaunchedFromMainActivity)
+                .putExtra(EXTRA_IS_RELAUNCH, isRelaunch)
+        )
 
         handsFreeHint = handsFreeDisarmRunner.hint.value?.takeIf { it.alarmId == newAlarmId }?.text
         silentTestBanner = silentTestMode.currentRing.value
