@@ -28,7 +28,10 @@ import javax.inject.Singleton
 class SilentTestMode @Inject constructor(
     @param:ApplicationContext private val context: Context
 ) {
-    /** The ring in progress that is silent. [untilMillis] is null for the twin build. */
+    /**
+     * The ring in progress that is silent. [untilMillis] is null for the twin build, and for a
+     * release ring kept silent after the window ended (resumed or inherited).
+     */
     data class RingSilence(val alarmId: Long, val untilMillis: Long?)
 
     private val _currentRing = MutableStateFlow<RingSilence?>(null)
@@ -108,6 +111,8 @@ class SilentTestMode @Inject constructor(
      * snooze), is silent if the ring it continues was. Otherwise a snooze or chain started inside
      * a release build's silent window would make sound once the window ended. Kept per alarm in
      * device-protected storage, like the silent window, so a cold-started process knows it too.
+     * The value is when the silent ring began: a flag older than [MAX_INHERITED_SILENCE_AGE_MILLIS]
+     * is ignored, so one left behind by a failed write can't silence a real alarm on a later day.
      */
 
     /**
@@ -116,13 +121,15 @@ class SilentTestMode @Inject constructor(
      * its own snoozes follow that decision.
      */
     fun rememberRingSilence(alarmId: Long, isSilent: Boolean) {
-        try {
+        val isWritten = try {
             DiagStorage.prefs(context).edit().apply {
-                if (isSilent) putBoolean(inheritedSilenceKey(alarmId), true)
+                if (isSilent) putLong(inheritedSilenceKey(alarmId), System.currentTimeMillis())
                 else remove(inheritedSilenceKey(alarmId))
             }.commit()
         } catch (_: Exception) {
+            false
         }
+        if (!isWritten) logFlagWriteFailed(alarmId, if (isSilent) "remember" else "clear")
     }
 
     /**
@@ -132,12 +139,21 @@ class SilentTestMode @Inject constructor(
      */
     fun inheritSilenceIfContinuation(alarmId: Long, isSnoozeAlarm: Boolean?): Boolean {
         if (isSnoozeAlarm != true) return false
-        val isInherited = try {
-            DiagStorage.prefs(context).getBoolean(inheritedSilenceKey(alarmId), false)
+        val silentRingStartedAt = try {
+            DiagStorage.prefs(context).getLong(inheritedSilenceKey(alarmId), 0L)
         } catch (_: Exception) {
-            false
+            0L
         }
-        if (!isInherited) return false
+        if (silentRingStartedAt == 0L) return false
+
+        // Too old (or from the future, after a clock jump): left behind, not this sequence's.
+        val ageMillis = System.currentTimeMillis() - silentRingStartedAt
+        if (ageMillis !in 0L..MAX_INHERITED_SILENCE_AGE_MILLIS) {
+            AlarmEventLog.log(context, "RING_SILENT_INHERIT_STALE", "id=$alarmId ageMinutes=${ageMillis / 60_000L}")
+            forgetRingSilence(alarmId)
+            return false
+        }
+
         forceSilentNextRing(alarmId)
         AlarmEventLog.log(context, "RING_SILENT_INHERITED", "id=$alarmId")
         return true
@@ -145,8 +161,17 @@ class SilentTestMode @Inject constructor(
 
     /** The alarm was dismissed for good, or its chain or snoozes ended: nothing to inherit. */
     fun forgetRingSilence(alarmId: Long) {
-        try {
+        val isWritten = try {
             DiagStorage.prefs(context).edit().remove(inheritedSilenceKey(alarmId)).commit()
+        } catch (_: Exception) {
+            false
+        }
+        if (!isWritten) logFlagWriteFailed(alarmId, "forget")
+    }
+
+    private fun logFlagWriteFailed(alarmId: Long, operation: String) {
+        try {
+            AlarmEventLog.log(context, "SILENT_FLAG_WRITE_FAILED", "id=$alarmId op=$operation")
         } catch (_: Exception) {
         }
     }
@@ -155,7 +180,10 @@ class SilentTestMode @Inject constructor(
 
     companion object {
         private const val KEY_SILENT_UNTIL = "silentUntilMillis"
-        private const val KEY_INHERITED_SILENCE_PREFIX = "inheritedSilence_"
+        private const val KEY_INHERITED_SILENCE_PREFIX = "inheritedSilenceSince_"
         const val MAX_MINUTES = 12 * 60
+
+        // The longest silent window (12 h) plus the alarms chain's 3 h stale bound:
+        private const val MAX_INHERITED_SILENCE_AGE_MILLIS = (MAX_MINUTES + 3 * 60) * 60_000L
     }
 }
