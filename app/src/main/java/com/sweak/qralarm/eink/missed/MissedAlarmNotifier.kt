@@ -54,7 +54,12 @@ class MissedAlarmNotifier @Inject constructor(
         }
 
         try {
-            postNotification(alarm.alarmId, scheduledMillis, lateMillis)
+            val time = DateFormat.getTimeFormat(context).format(Date(scheduledMillis))
+            val lateMinutes = lateMillis / 60_000L
+            postNotification(
+                alarmId = alarm.alarmId,
+                text = "Missed alarm: $time rang $lateMinutes min late and was skipped. Open QRAlarm."
+            )
         } catch (exception: Exception) {
             // Reporting must never break the stop path that reschedules the alarm:
             AlarmEventLog.log(context, "ALARM_MISSED_NOTIFY_FAILED") { exception.toString() }
@@ -68,14 +73,29 @@ class MissedAlarmNotifier @Inject constructor(
         }
     }
 
-    private fun postNotification(alarmId: Long, scheduledMillis: Long, lateMillis: Long) {
+    /**
+     * A ring of [alarmId] that another alarm took over before it was stopped (RingTakeover): it is
+     * not rung again, so this tells the user with the same notice (no sound or vibration). The
+     * home screen's "alarm missed" flag isn't set: that dialog is about the app being killed.
+     */
+    fun reportTakenOver(alarmId: Long) {
+        try {
+            val time = DateFormat.getTimeFormat(context).format(Date(clock.millis()))
+            postNotification(
+                alarmId = alarmId,
+                text = "Missed alarm: another alarm took over at $time before this one was " +
+                        "stopped, so it stopped ringing. Open QRAlarm."
+            )
+        } catch (exception: Exception) {
+            // Reporting must never break the ring that took over:
+            AlarmEventLog.log(context, "ALARM_MISSED_NOTIFY_FAILED") { exception.toString() }
+        }
+    }
+
+    private fun postNotification(alarmId: Long, text: String) {
         val notificationManager =
             context.getSystemService(NotificationManager::class.java) ?: return
         createChannel(notificationManager)
-
-        val time = DateFormat.getTimeFormat(context).format(Date(scheduledMillis))
-        val lateMinutes = lateMillis / 60_000L
-        val text = "Missed alarm: $time rang $lateMinutes min late and was skipped. Open QRAlarm."
 
         val contentIntent = PendingIntent.getActivity(
             context,
