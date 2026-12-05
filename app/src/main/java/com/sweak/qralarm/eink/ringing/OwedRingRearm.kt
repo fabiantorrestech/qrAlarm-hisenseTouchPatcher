@@ -37,7 +37,8 @@ import kotlin.math.abs
  * decision, 2026-12-05), so its code, beacon or chain requirement can't be bypassed by another
  * alarm going off.
  *
- * [RingTakeover] writes an [OwedRingStore] entry when a delivery takes over a ring. Once nothing
+ * [RingTakeover] writes an [OwedRingStore] entry when a delivery takes over a ring (not if that
+ * ring's alarm was already being dismissed). Once nothing
  * rings any more, each owed alarm is scheduled exactly like an alarms-chain re-ring: a snooze
  * (without using one up) about a minute from now, several owed alarms a minute apart. It then
  * rings through AlarmService like any snooze, with its own stop requirements, its snooze count
@@ -71,9 +72,23 @@ class OwedRingRearm @Inject constructor(
     // Outlives AlarmService, whose scope is cancelled when it stops right after a ring ends:
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
-    /** [RingTakeover]: [replacedAlarmId]'s ring was taken over by [byAlarmId]'s. */
-    fun recordOwed(replacedAlarmId: Long, byAlarmId: Long) {
-        if (replacedAlarmId == byAlarmId) return
+    // Alarms dismissed (code scanned, stopped, emergency task) since their ring began: a takeover
+    // that lands before that ring's stop reaches AlarmService must not owe them a re-ring. In
+    // memory only: a ring and its takeover happen in one process.
+    private val dismissedDuringRing = mutableSetOf<Long>()
+
+    enum class RecordResult { RECORDED, WRITE_FAILED, ALREADY_DISMISSED }
+
+    /**
+     * [RingTakeover], synchronously right after the new ring began and before its marker replaces
+     * the old ring's: [replacedAlarmId]'s ring, which started at [ringStartedAtMillis] (0 if
+     * unknown), was taken over by [byAlarmId]'s.
+     */
+    fun recordOwed(replacedAlarmId: Long, byAlarmId: Long, ringStartedAtMillis: Long): RecordResult {
+        if (synchronized(dismissedDuringRing) { replacedAlarmId in dismissedDuringRing }) {
+            AlarmEventLog.log(context, "RING_OWED_SKIPPED", "id=$replacedAlarmId by=$byAlarmId reason=dismissed")
+            return RecordResult.ALREADY_DISMISSED
+        }
         val isSilent = silentTestMode.isRingSilenceRemembered(alarmId = replacedAlarmId)
         val isWritten = OwedRingStore.put(
             context,
@@ -81,19 +96,49 @@ class OwedRingRearm @Inject constructor(
                 alarmId = replacedAlarmId,
                 byAlarmId = byAlarmId,
                 owedSinceMillis = clock.millis(),
-                isSilent = isSilent
+                isSilent = isSilent,
+                ringStartedAtMillis = ringStartedAtMillis
             )
         )
         AlarmEventLog.log(context, if (isWritten) "RING_OWED" else "RING_OWED_WRITE_FAILED") {
-            "id=$replacedAlarmId by=$byAlarmId silent=${if (isSilent) "yes" else "no"}"
+            "id=$replacedAlarmId by=$byAlarmId silent=${if (isSilent) "yes" else "no"} " +
+                    "ringStarted=${DiagStorage.isoLocal(ringStartedAtMillis)}"
         }
+        return if (isWritten) RecordResult.RECORDED else RecordResult.WRITE_FAILED
     }
 
     /** A ring of [alarmId] began: whatever it was owed is paid by this ring. */
     fun onRingStarted(alarmId: Long) {
+        synchronized(dismissedDuringRing) { dismissedDuringRing -= alarmId }
         val entry = OwedRingStore.remove(context, alarmId) ?: return
         logDropped(entry, reason = "rang")
         missedAlarmNotifier.cancelTakenOverNotice(alarmId = alarmId)
+    }
+
+    /**
+     * [OwedRingDismissListener]: [alarmId] is being dismissed, so its requirement was met: an
+     * owed re-ring is dropped, and a takeover of its current ring won't owe one.
+     */
+    fun onAlarmDismissing(alarmId: Long, reason: DismissAlarm.Reason) {
+        if (reason != DismissAlarm.Reason.CodeScannedBeforeAlarmFired) {
+            synchronized(dismissedDuringRing) { dismissedDuringRing += alarmId }
+        }
+        val entry = OwedRingStore.remove(context, alarmId) ?: return
+        logDropped(entry, reason = "dismissed_${reason.name}")
+        missedAlarmNotifier.cancelTakenOverNotice(alarmId = alarmId)
+    }
+
+    /** SyncCoordinator: the owed entries, to match the other device's stops against. */
+    fun owedEntries(): List<OwedRingStore.Entry> = OwedRingStore.readAll(context)
+
+    /**
+     * SyncCoordinator: the other device dismissed the very ring [entry] was owed for (its code
+     * scanned there), so it is not rung again here.
+     */
+    fun dropRemoteDismissed(entry: OwedRingStore.Entry) {
+        if (!OwedRingStore.removeIfUnchanged(context, entry)) return
+        logDropped(entry, reason = "remote_dismissed")
+        missedAlarmNotifier.cancelTakenOverNotice(alarmId = entry.alarmId)
     }
 
     /** AlarmService: [endedAlarmId]'s ring ended (null: nothing was ringing). */
@@ -151,13 +196,21 @@ class OwedRingRearm @Inject constructor(
         val alarm = alarmsRepository.getAlarm(alarmId = entry.alarmId)
         val dropReason = dropReason(entry, alarm)
         if (alarm == null || dropReason != null) {
-            OwedRingStore.remove(context, entry.alarmId)
+            // Paid or replaced meanwhile: nothing to drop.
+            if (!OwedRingStore.removeIfUnchanged(context, entry)) return false
             logDropped(entry, reason = dropReason ?: "alarm_gone")
             if (dropReason == REASON_TOO_OLD) {
                 missedAlarmNotifier.reportTakenOverNotRungAgain(alarmId = entry.alarmId)
             } else {
                 missedAlarmNotifier.cancelTakenOverNotice(alarmId = entry.alarmId)
             }
+            return false
+        }
+
+        // Checked again right before arming: the alarm's own delivery may have rung (and paid the
+        // entry) while this loop ran, or the user dismissed it.
+        if (OwedRingStore.read(context, entry.alarmId) != entry) {
+            AlarmEventLog.log(context, "RING_OWED_ARM_SKIPPED", "id=${entry.alarmId} reason=entry_changed")
             return false
         }
 
@@ -178,8 +231,9 @@ class OwedRingRearm @Inject constructor(
         // A silent ring's continuation inherits its silence; refreshed, so its age bound
         // counts from now rather than from when the taken-over ring began:
         if (entry.isSilent) silentTestMode.rememberRingSilence(alarmId = entry.alarmId, isSilent = true)
-        // Only once armed: a process death before this leaves the entry for the reconciler.
-        OwedRingStore.remove(context, entry.alarmId)
+        // Only once armed: a process death before this leaves the entry for the reconciler. A
+        // newer entry (a takeover of the alarm in the meantime) stays.
+        OwedRingStore.removeIfUnchanged(context, entry)
 
         AlarmEventLog.log(context, "RING_OWED_ARMED") {
             "id=${entry.alarmId} at=${DiagStorage.isoLocal(ringAtMillis)} by=${entry.byAlarmId} " +
@@ -205,8 +259,9 @@ class OwedRingRearm @Inject constructor(
         if (alarm == null) return "alarm_gone"
         // Left behind (e.g. the device was off for a long time): don't ring a stale alarm.
         if (abs(clock.millis() - entry.owedSinceMillis) > MAX_OWED_AGE_MILLIS) return REASON_TOO_OLD
-        // A ringing Once alarm is already disabled by its ring start, so only a repeating one
-        // shows a disable by the user (as in RingResume):
+        // A ringing Once alarm is already disabled by its ring start (StartAlarmRinging ->
+        // AdvanceAlarmToNextOccurrence -> DisableAlarm), so only a repeating one shows a disable
+        // by the user (as in RingResume):
         if (alarm.repeatingMode is Alarm.RepeatingMode.Days && !alarm.isAlarmEnabled) return "disabled"
         // A snooze or chain re-ring is already on its way: that ring has the alarm's requirements.
         val snoozeTime = alarm.snoozeConfig.nextSnoozedAlarmTimeInMillis
@@ -234,20 +289,14 @@ class OwedRingRearm @Inject constructor(
 }
 
 /**
- * A dismissal of an owed alarm (its code scanned, or its emergency task done, just as another
- * alarm took over) means its requirement was met: it is not rung again.
+ * A dismissal of an alarm (its code scanned, or its emergency task done, just as another alarm
+ * took over) means its requirement was met: it is not rung again ([OwedRingRearm.onAlarmDismissing]).
  */
 class OwedRingDismissListener @Inject constructor(
-    @param:ApplicationContext private val context: Context,
-    private val missedAlarmNotifier: MissedAlarmNotifier
+    private val owedRingRearm: OwedRingRearm
 ) : AlarmDismissListener {
     override suspend fun onAlarmDismissing(alarmId: Long, reason: DismissAlarm.Reason) {
-        val entry = OwedRingStore.remove(context, alarmId) ?: return
-        AlarmEventLog.log(context, "RING_OWED_DROPPED") {
-            "id=$alarmId reason=dismissed_${reason.name} by=${entry.byAlarmId} " +
-                    "since=${DiagStorage.isoLocal(entry.owedSinceMillis)}"
-        }
-        missedAlarmNotifier.cancelTakenOverNotice(alarmId = alarmId)
+        owedRingRearm.onAlarmDismissing(alarmId, reason)
     }
 
     override suspend fun onAlarmDismissed(alarmId: Long, reason: DismissAlarm.Reason) {}

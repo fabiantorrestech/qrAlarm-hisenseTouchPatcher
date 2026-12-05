@@ -18,6 +18,7 @@ import com.sweak.qralarm.eink.codesheet.CodeSheet
 import com.sweak.qralarm.eink.diag.AlarmEventLog
 import com.sweak.qralarm.eink.settings.EInkSettingsRepository
 import com.sweak.qralarm.eink.ringing.ExternalRingStop
+import com.sweak.qralarm.eink.ringing.OwedRingRearm
 import com.sweak.qralarm.eink.ringing.RunningFlagCheck
 import dagger.Lazy
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -77,6 +78,8 @@ class SyncCoordinator @Inject constructor(
     // A running flag only counts while that alarm really rings (stale flags are cleared):
     private val runningFlagCheck: RunningFlagCheck,
     private val einkSettings: EInkSettingsRepository,
+    // E-ink fork: the other device's dismissal of a taken-over ring pays its owed re-ring:
+    private val owedRingRearm: OwedRingRearm,
     private val clock: Clock
 ) {
     data class LocalRing(
@@ -394,12 +397,40 @@ class SyncCoordinator @Inject constructor(
         if (response.last > 0) store.update { it.copy(lastSeq = maxOf(it.lastSeq, response.last)) }
     }
 
+    /**
+     * E-ink fork: a ring taken over here by another alarm is owed a re-ring (OwedRingRearm). If
+     * the other device dismissed that very ring (same rules as for the ringing one: same alarm,
+     * started within the same-ring window), its requirement was met there: no re-ring here.
+     * Snoozes are left alone (the re-ring is like a snooze anyway).
+     */
+    private suspend fun tryApplyToOwedRings(event: SyncEvent) {
+        if (event.type != SyncEvent.Type.DISMISSED) return
+        val owed = owedRingRearm.owedEntries()
+        if (owed.isEmpty()) return
+        val state = store.get()
+        val pairing = state.pairing ?: return
+        for (entry in owed) {
+            // A release build's silent test ring never synced (onRingStarted), so it can't be stopped from there:
+            if (entry.isSilent && !BuildConfig.DEBUG) continue
+            if (entry.ringStartedAtMillis <= 0L) continue
+            val alarm = alarmsRepository.getAlarm(entry.alarmId) ?: continue
+            val syncId = ringSyncId(pairing, state, alarm) ?: continue
+            if (SyncProtocol.appliesToLocalRing(
+                    event, syncId, entry.ringStartedAtMillis, state.lastEndedRingStarts[syncId]
+                )
+            ) {
+                owedRingRearm.dropRemoteDismissed(entry)
+            }
+        }
+    }
+
     private suspend fun handleRemote(event: SyncEvent) {
         when (event.type) {
             SyncEvent.Type.DISMISSED, SyncEvent.Type.SNOOZED -> {
                 recentRemoteRingEvents.addLast(event)
                 while (recentRemoteRingEvents.size > 20) recentRemoteRingEvents.removeFirst()
                 tryApplyToRing(event)
+                tryApplyToOwedRings(event)
             }
             SyncEvent.Type.UPSERT -> applyUpsert(event)
             SyncEvent.Type.DELETE -> applyDelete(event)

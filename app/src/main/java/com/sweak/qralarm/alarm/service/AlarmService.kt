@@ -167,11 +167,13 @@ class AlarmService : Service() {
             // E-ink fork: sync matches a resumed ring by its original start:
             resumedRingStartedAt = eInkRingStart.resumedRingStartedAt(alarmId, isResume)
         )
+        // E-ink fork: the ring this one took over is owed a re-ring, before its marker is replaced:
+        ringTakeover.onRingBegan(replacedAlarmId = replacedAlarmId, newAlarmId = alarmId)
         // E-ink fork: crash-safe "ring in progress" marker, on disk before anything else:
         eInkRingStart.afterRingBegan(alarmId, isSnoozeAlarm, ringingSession?.isSilentTest == true, isResume)
 
         startAlarmRinging(alarmId = alarmId, isSnoozeAlarm = isSnoozeAlarm)
-        // E-ink fork: the ring this one took over: running flag and resume marker cleared, re-ring owed:
+        // E-ink fork: the ring this one took over: running flag cleared:
         ringTakeover.onRingReplaced(replacedAlarmId = replacedAlarmId, newAlarmId = alarmId)
     }
 
