@@ -145,7 +145,11 @@ class AlarmService : Service() {
             return
         }
 
-        beginRingingSession(session = ringingSessionFactory.create(alarm = alarm))
+        beginRingingSession(
+            session = ringingSessionFactory.create(alarm = alarm),
+            // E-ink fork: sync matches a resumed ring by its original start:
+            resumedRingStartedAt = eInkRingStart.resumedRingStartedAt(alarmId, isResume)
+        )
         // E-ink fork: crash-safe "ring in progress" marker, on disk before anything else:
         eInkRingStart.afterRingBegan(alarmId, isSnoozeAlarm, ringingSession?.isSilentTest == true, isResume)
 
@@ -170,7 +174,7 @@ class AlarmService : Service() {
     // The service is a singleton, so an alarm delivered while another one rings takes over from it.
     // The ringing state is set before StartAlarmRinging marks the alarm as running, otherwise
     // MainViewModel would see a running alarm that isn't ringing and reset it:
-    private fun beginRingingSession(session: RingingSession) {
+    private fun beginRingingSession(session: RingingSession, resumedRingStartedAt: Long? = null) {
         pendingDeliveryCount--
 
         handsFreeDisarmRunner.stop()
@@ -194,7 +198,7 @@ class AlarmService : Service() {
         // E-ink fork: beacon / earbuds listen here, independent of which screen is open:
         handsFreeDisarmRunner.start(session.alarm)
         // Phone <-> Touch sync: listen for this ring being stopped on the other device:
-        syncCoordinator.onRingStarted(session.alarm)
+        syncCoordinator.onRingStarted(session.alarm, session.isSilentTest, resumedRingStartedAt)
     }
 
     private fun stopRinging() {

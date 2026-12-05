@@ -1,5 +1,6 @@
 package com.sweak.qralarm.sync
 
+import android.content.Context
 import android.os.Build
 import com.sweak.qralarm.BuildConfig
 import com.sweak.qralarm.core.domain.alarm.Alarm
@@ -15,9 +16,11 @@ import com.sweak.qralarm.core.domain.alarm.SnoozeAlarm
 import com.sweak.qralarm.core.domain.alarm.StopAlarmRinging
 import com.sweak.qralarm.eink.alarm.EInkAlarmOptions
 import com.sweak.qralarm.eink.codesheet.CodeSheet
+import com.sweak.qralarm.eink.diag.AlarmEventLog
 import com.sweak.qralarm.eink.settings.EInkSettingsRepository
 import com.sweak.qralarm.eink.ringing.EInkRingingGuard
 import dagger.Lazy
+import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -59,6 +62,7 @@ import javax.inject.Singleton
  */
 @Singleton
 class SyncCoordinator @Inject constructor(
+    @param:ApplicationContext private val context: Context,
     private val store: SyncStore,
     private val server: SyncServerClient,
     private val ble: SyncBle,
@@ -159,17 +163,29 @@ class SyncCoordinator @Inject constructor(
 
     // ---------------------------------------------------------------- ringing
 
-    /** Called by AlarmService when [alarm] starts ringing. */
-    fun onRingStarted(alarm: Alarm) {
+    /**
+     * Called by AlarmService when [alarm] starts ringing. [resumedRingStartedAt] is when a ring
+     * resumed after a process kill first started (eink/ringing/RingResume.kt): the other device's
+     * messages carry that start, so the same-ring window must be measured from it.
+     */
+    fun onRingStarted(alarm: Alarm, isSilentTest: Boolean, resumedRingStartedAt: Long? = null) {
         onRingStopped()
+        val startedAt = resumedRingStartedAt ?: clock.millis()
         val job = scope.launch {
             val state = store.get()
             val pairing = state.pairing ?: return@launch
+            // A release build's silent test ring (adb switch) must not stop the owner's real alarm
+            // on the other device, nor be stopped from it. The debug twin is always silent and
+            // syncs only with other test builds (SyncPairing.isTest), so it keeps syncing.
+            if (isSilentTest && !BuildConfig.DEBUG) {
+                AlarmEventLog.log(context, "SYNC_SKIPPED_SILENT", "id=${alarm.alarmId}")
+                return@launch
+            }
             val ringSyncId = ringSyncId(pairing, state, alarm)
             val ring = LocalRing(
                 alarmId = alarm.alarmId,
                 syncId = ringSyncId,
-                startedAt = clock.millis(),
+                startedAt = startedAt,
                 previousStartedAt = ringSyncId?.let { state.lastEndedRingStarts[it] }
             )
             currentRing.value = ring
