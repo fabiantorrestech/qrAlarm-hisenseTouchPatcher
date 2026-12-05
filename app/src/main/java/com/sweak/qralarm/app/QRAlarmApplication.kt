@@ -11,6 +11,7 @@ import com.sweak.qralarm.alarm.ALARM_NOTIFICATION_CHANNEL_ID
 import com.sweak.qralarm.alarm.ALARM_SET_INDICATION_NOTIFICATION_CHANNEL_ID
 import com.sweak.qralarm.core.designsystem.theme.IS_EINK_THEME_FORCED
 import com.sweak.qralarm.core.designsystem.theme.Jacarta
+import com.sweak.qralarm.eink.accessibility.AlarmScreenPresence
 import com.sweak.qralarm.eink.diag.AlarmEventLog
 import com.sweak.qralarm.eink.guard.AlarmGuard
 import com.sweak.qralarm.eink.guard.AlarmReconciler
@@ -58,6 +59,8 @@ class QRAlarmApplication : Application(), Configuration.Provider {
 
         // E-ink fork: diagnostics event log (also why the previous process ended):
         AlarmEventLog.logProcessStart(this)
+        // E-ink fork: process-wide "alarm screen in front", before any activity or service starts:
+        AlarmScreenPresence.register(this)
 
         // E-ink fork: no animations anywhere in the app's own screens:
         if (IS_EINK_THEME_FORCED) EInkMotion.install()

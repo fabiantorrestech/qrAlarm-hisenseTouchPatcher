@@ -2,15 +2,12 @@ package com.sweak.qralarm.eink.accessibility
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
-import android.app.Activity
-import android.app.Application
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.Path
 import android.graphics.Rect
 import android.hardware.display.DisplayManager
-import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
@@ -71,7 +68,6 @@ class EInkAccessibilityService : AccessibilityService() {
     private val handler = Handler(Looper.getMainLooper())
     private val guardStep = Runnable { runGuardStep() }
     private val powerMenuTap = Runnable { tryTapPowerMenu() }
-    private val alarmScreenTracker = AlarmScreenTracker()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var ringStartsJob: Job? = null
 
@@ -98,11 +94,6 @@ class EInkAccessibilityService : AccessibilityService() {
         var bringBackAttemptsMade = 0
     }
 
-    override fun onCreate() {
-        super.onCreate()
-        application.registerActivityLifecycleCallbacks(alarmScreenTracker)
-    }
-
     override fun onServiceConnected() {
         super.onServiceConnected()
         ringStartsJob?.cancel()
@@ -110,8 +101,11 @@ class EInkAccessibilityService : AccessibilityService() {
             ringingGuard.ringStarts.collect { ringing -> onRingStarted(ringing) }
         }
         // ringStarts has no replay: a ring that began before the service connected (e.g. the
-        // alarm restarted a killed process) gets the same check now.
-        ringingGuard.ringingAlarm.value?.let { onRingStarted(it) }
+        // alarm restarted a killed process) gets the same check now. Not when the alarm screen is
+        // already in front: accessibility services re-bind mid-ring (seen every few seconds on the
+        // Touch), and nothing needs bringing back then.
+        val ringing = ringingGuard.ringingAlarm.value
+        if (ringing != null && !AlarmScreenPresence.isAlarmScreenResumed) onRingStarted(ringing)
     }
 
     override fun onDestroy() {
@@ -119,7 +113,6 @@ class EInkAccessibilityService : AccessibilityService() {
         handler.removeCallbacks(guardStep)
         handler.removeCallbacks(powerMenuTap)
         sequence = null
-        application.unregisterActivityLifecycleCallbacks(alarmScreenTracker)
         super.onDestroy()
     }
 
@@ -338,7 +331,7 @@ class EInkAccessibilityService : AccessibilityService() {
             }
         }
 
-        if (alarmScreenTracker.isAlarmScreenResumed) {
+        if (AlarmScreenPresence.isAlarmScreenResumed) {
             sequence = null
             return
         }
@@ -537,26 +530,6 @@ class EInkAccessibilityService : AccessibilityService() {
     private fun hasPowerMenuClassName(name: CharSequence?): Boolean {
         val text = name?.toString() ?: return false
         return POWER_MENU_CLASS_HINTS.any { text.contains(it, ignoreCase = true) }
-    }
-
-    /** Whether an alarm screen of this app is resumed (in front, not covered by another app). */
-    private class AlarmScreenTracker : Application.ActivityLifecycleCallbacks {
-        var isAlarmScreenResumed = false
-            private set
-
-        override fun onActivityResumed(activity: Activity) {
-            if (activity is AlarmActivity) isAlarmScreenResumed = true
-        }
-
-        override fun onActivityPaused(activity: Activity) {
-            if (activity is AlarmActivity) isAlarmScreenResumed = false
-        }
-
-        override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
-        override fun onActivityStarted(activity: Activity) = Unit
-        override fun onActivityStopped(activity: Activity) = Unit
-        override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
-        override fun onActivityDestroyed(activity: Activity) = Unit
     }
 
     companion object {
