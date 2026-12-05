@@ -159,6 +159,21 @@ class SilentTestMode @Inject constructor(
         return true
     }
 
+    /**
+     * True if the last ring of [alarmId] was silent and a continuation would still inherit that
+     * (the flag is fresh enough). Only reads; RingTakeover keeps the answer for the re-ring of a
+     * taken-over alarm.
+     */
+    fun isRingSilenceRemembered(alarmId: Long): Boolean {
+        val silentRingStartedAt = try {
+            DiagStorage.prefs(context).getLong(inheritedSilenceKey(alarmId), 0L)
+        } catch (_: Exception) {
+            0L
+        }
+        if (silentRingStartedAt == 0L) return false
+        return System.currentTimeMillis() - silentRingStartedAt in 0L..MAX_INHERITED_SILENCE_AGE_MILLIS
+    }
+
     /** The alarm was dismissed for good, or its chain or snoozes ended: nothing to inherit. */
     fun forgetRingSilence(alarmId: Long) {
         val isWritten = try {

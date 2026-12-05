@@ -72,17 +72,20 @@ class MissedAlarmNotifier @Inject constructor(
     }
 
     /**
-     * A ring of [alarmId] that another alarm took over before it was stopped (RingTakeover): it is
-     * not rung again, so this tells the user with the same notice (no sound or vibration). The
-     * home screen's "alarm missed" flag isn't set: that dialog is about the app being killed.
+     * A ring of [alarmId] that another alarm took over before it was stopped (RingTakeover): it
+     * rings again after the other alarm ends (OwedRingRearm), so this tells the user with the same
+     * notice (no sound or vibration). Cancelled once the re-ring is armed (the upcoming-alarm
+     * notification takes over) or no longer owed ([cancelTakenOverNotice]). The home screen's
+     * "alarm missed" flag isn't set: that dialog is about the app being killed.
      */
     fun reportTakenOver(alarmId: Long) {
         try {
             val time = DateFormat.getTimeFormat(context).format(Date(clock.millis()))
             postNotification(
                 alarmId = alarmId,
-                text = "Missed alarm: another alarm took over at $time before this one was " +
-                        "stopped, so it stopped ringing. Open QRAlarm."
+                title = "Alarm interrupted",
+                text = "Another alarm took over at $time before this one was stopped. It will " +
+                        "ring again about a minute after the other alarm ends."
             )
         } catch (exception: Exception) {
             // Reporting must never break the ring that took over:
@@ -90,7 +93,29 @@ class MissedAlarmNotifier @Inject constructor(
         }
     }
 
-    private fun postNotification(alarmId: Long, text: String) {
+    /** A taken-over ring that is dropped as too old instead of being rung again (OwedRingRearm). */
+    fun reportTakenOverNotRungAgain(alarmId: Long) {
+        try {
+            postNotification(
+                alarmId = alarmId,
+                text = "Missed alarm: another alarm took over before this one was stopped, and " +
+                        "it was too long ago to ring it again. Open QRAlarm."
+            )
+        } catch (exception: Exception) {
+            AlarmEventLog.log(context, "ALARM_MISSED_NOTIFY_FAILED") { exception.toString() }
+        }
+    }
+
+    /** Removes the notice of [reportTakenOver] (or any missed-alarm notice of [alarmId]). */
+    fun cancelTakenOverNotice(alarmId: Long) {
+        try {
+            context.getSystemService(NotificationManager::class.java)
+                ?.cancel(NOTIFICATION_TAG, alarmId.toInt())
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun postNotification(alarmId: Long, text: String, title: String = "Missed alarm") {
         val notificationManager =
             context.getSystemService(NotificationManager::class.java) ?: return
         createChannel(notificationManager)
@@ -104,7 +129,7 @@ class MissedAlarmNotifier @Inject constructor(
 
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_qralarm)
-            .setContentTitle("Missed alarm")
+            .setContentTitle(title)
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setContentIntent(contentIntent)
