@@ -176,10 +176,12 @@ class RingResume @Inject constructor(
             putExtra(EXTRA_IS_RESUME, true)
         }
 
+        var directError = ""
         try {
             ContextCompat.startForegroundService(context, intent)
             return "direct"
-        } catch (_: Exception) {
+        } catch (exception: Exception) {
+            directError = exception.javaClass.simpleName
         }
 
         return try {
@@ -200,10 +202,10 @@ class RingResume @Inject constructor(
                 AlarmManager.AlarmClockInfo(clock.millis() + FALLBACK_DELAY_MILLIS, showPendingIntent),
                 servicePendingIntent
             )
-            "alarm_clock"
-        } catch (_: Exception) {
+            "alarm_clock(direct=$directError)"
+        } catch (exception: Exception) {
             // The next health check tries again (the resume count still bounds it).
-            "failed"
+            "failed(direct=$directError fallback=${exception.javaClass.simpleName})"
         }
     }
 

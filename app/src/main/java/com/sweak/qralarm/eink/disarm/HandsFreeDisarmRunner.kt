@@ -3,8 +3,7 @@ package com.sweak.qralarm.eink.disarm
 import com.sweak.qralarm.core.domain.alarm.Alarm
 import com.sweak.qralarm.core.domain.alarm.AlarmsRepository
 import com.sweak.qralarm.core.domain.alarm.DismissAlarm
-import com.sweak.qralarm.core.domain.alarm.StopAlarmRinging
-import com.sweak.qralarm.eink.ringing.EInkRingingGuard
+import com.sweak.qralarm.eink.ringing.ExternalRingStop
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -29,8 +28,7 @@ class HandsFreeDisarmRunner @Inject constructor(
     private val handsFreeDisarm: HandsFreeDisarm,
     private val alarmsRepository: AlarmsRepository,
     private val dismissAlarm: DismissAlarm,
-    private val stopAlarmRinging: StopAlarmRinging,
-    private val ringingGuard: EInkRingingGuard,
+    private val externalRingStop: ExternalRingStop,
     private val deviceProfile: com.sweak.qralarm.eink.DeviceProfile
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -74,9 +72,7 @@ class HandsFreeDisarmRunner @Inject constructor(
                 dismissAlarm(alarmId = alarmId, reason = DismissAlarm.Reason.CodeScanned)
                 _hint.value = null
                 // Clears "do not leave" at once, so closing the alarm screen isn't undone:
-                ringingGuard.stopFor(alarmId)
-                ringingGuard.signalExternalStop(alarmId)
-                stopAlarmRinging(alarmId = alarmId)
+                externalRingStop(alarmId)
             }
         }
     }

@@ -63,7 +63,10 @@ fun EInkSetupScreen(
     OnResume { viewModel.refreshStatus() }
 
     // "Grant everything with Shizuku" may have just granted the Bluetooth permission:
-    LaunchedEffect(state.shizukuResults) { codeSheetBeaconViewModel.refreshStatus() }
+    // (Skips the initial empty list: the beacon card's own OnResume already reads the status.)
+    LaunchedEffect(state.shizukuResults) {
+        if (state.shizukuResults.isNotEmpty()) codeSheetBeaconViewModel.refreshStatus()
+    }
 
     fun openSettings(action: String, withPackage: Boolean) =
         openSettingsPage(context, action, withPackage)

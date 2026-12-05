@@ -13,6 +13,7 @@ import com.sweak.qralarm.core.domain.alarm.Alarm
 import com.sweak.qralarm.core.domain.user.UserDataRepository
 import com.sweak.qralarm.eink.diag.AlarmEventLog
 import com.sweak.qralarm.eink.diag.DiagStorage
+import com.sweak.qralarm.eink.guard.DeliveryTiming
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.time.Clock
 import java.util.Date
@@ -39,10 +40,7 @@ class MissedAlarmNotifier @Inject constructor(
      */
     suspend fun reportIfLate(alarm: Alarm, isSnoozeAlarm: Boolean?) {
         // The same scheduled time the validator checked:
-        val scheduledMillis = when (isSnoozeAlarm) {
-            true -> alarm.snoozeConfig.nextSnoozedAlarmTimeInMillis
-            else -> alarm.nextAlarmTimeInMillis
-        } ?: return
+        val scheduledMillis = DeliveryTiming.scheduledTimeInMillis(alarm, isSnoozeAlarm) ?: return
         val lateMillis = clock.millis() - scheduledMillis
 
         // A stopped delivery that isn't late came too early, which is not a missed alarm:

@@ -13,12 +13,11 @@ import com.sweak.qralarm.core.domain.alarm.DisableAlarm
 import com.sweak.qralarm.core.domain.alarm.DismissAlarm
 import com.sweak.qralarm.core.domain.alarm.SetAlarm
 import com.sweak.qralarm.core.domain.alarm.SnoozeAlarm
-import com.sweak.qralarm.core.domain.alarm.StopAlarmRinging
 import com.sweak.qralarm.eink.alarm.EInkAlarmOptions
 import com.sweak.qralarm.eink.codesheet.CodeSheet
 import com.sweak.qralarm.eink.diag.AlarmEventLog
 import com.sweak.qralarm.eink.settings.EInkSettingsRepository
-import com.sweak.qralarm.eink.ringing.EInkRingingGuard
+import com.sweak.qralarm.eink.ringing.ExternalRingStop
 import com.sweak.qralarm.eink.ringing.RunningFlagCheck
 import dagger.Lazy
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -71,11 +70,10 @@ class SyncCoordinator @Inject constructor(
     // Lazy: DismissAlarm's listeners include this class.
     private val dismissAlarm: Lazy<DismissAlarm>,
     private val snoozeAlarm: SnoozeAlarm,
-    private val stopAlarmRinging: StopAlarmRinging,
     private val setAlarm: SetAlarm,
     private val disableAlarm: DisableAlarm,
     private val deleteAlarm: DeleteAlarm,
-    private val ringingGuard: EInkRingingGuard,
+    private val externalRingStop: ExternalRingStop,
     // A running flag only counts while that alarm really rings (stale flags are cleared):
     private val runningFlagCheck: RunningFlagCheck,
     private val einkSettings: EInkSettingsRepository,
@@ -373,9 +371,7 @@ class SyncCoordinator @Inject constructor(
                         else -> return@withLock
                     }
                     currentRing.value = null
-                    ringingGuard.stopFor(ring.alarmId)
-                    ringingGuard.signalExternalStop(ring.alarmId)
-                    stopAlarmRinging(alarmId = ring.alarmId)
+                    externalRingStop(ring.alarmId)
                     rememberEndedRing(ring)
                 } finally {
                     applyingRemote -= ring.alarmId

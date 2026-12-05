@@ -37,10 +37,8 @@ class EarlyDeliveryRearm @Inject constructor(
      */
     suspend fun rearmIfEarly(alarm: Alarm, isSnoozeAlarm: Boolean?): Boolean {
         // The same scheduled time the validator checked:
-        val scheduledMillis = when (isSnoozeAlarm) {
-            true -> alarm.snoozeConfig.nextSnoozedAlarmTimeInMillis
-            else -> alarm.nextAlarmTimeInMillis
-        } ?: return false
+        val scheduledMillis = DeliveryTiming.scheduledTimeInMillis(alarm, isSnoozeAlarm)
+            ?: return false
         val earlyMillis = scheduledMillis - clock.millis()
 
         // A stopped delivery whose time isn't still ahead came too late, not too early:
