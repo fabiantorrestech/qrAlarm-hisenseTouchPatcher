@@ -27,7 +27,7 @@ class StopAlarmRingingTest {
         // Given
         val alarmId = alarmsRepository.addOrEditAlarm(alarm(isAlarmRunning = true))
         var wasRunningWhenStopped = true
-        every { alarmScheduler.stopRinging() } answers {
+        every { alarmScheduler.stopRinging(alarmId) } answers {
             wasRunningWhenStopped =
                 runBlocking { alarmsRepository.getAlarm(alarmId)!!.isAlarmRunning }
         }
@@ -37,7 +37,7 @@ class StopAlarmRingingTest {
 
         // Then
         assertThat(wasRunningWhenStopped).isFalse()
-        verify { alarmScheduler.stopRinging() }
+        verify { alarmScheduler.stopRinging(alarmId) }
     }
 
     @Test
@@ -49,6 +49,6 @@ class StopAlarmRingingTest {
         stopAlarmRinging(missingAlarmId)
 
         // Then
-        verify { alarmScheduler.stopRinging() }
+        verify { alarmScheduler.stopRinging(missingAlarmId) }
     }
 }

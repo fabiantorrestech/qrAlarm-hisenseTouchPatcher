@@ -12,9 +12,10 @@ class StopAlarmRinging @Inject constructor(
     @param:ApplicationContext private val context: Context
 ) {
     suspend operator fun invoke(alarmId: Long) {
-        // E-ink fork: forgotten first, so a process death mid-stop can never resume this ring:
-        RingInProgressMarker.clear(context, by = "stop")
+        // E-ink fork: forgotten first, so a process death mid-stop can never resume this ring
+        // (only this alarm's marker: another alarm may have taken over the ring meanwhile):
+        RingInProgressMarker.clearIfFor(context, alarmId, by = "stop")
         alarmsRepository.setAlarmRunning(alarmId = alarmId, running = false)
-        alarmScheduler.stopRinging()
+        alarmScheduler.stopRinging(alarmId = alarmId)
     }
 }

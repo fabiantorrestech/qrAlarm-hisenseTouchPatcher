@@ -74,7 +74,7 @@ class HandsFreeDisarmRunner @Inject constructor(
                 dismissAlarm(alarmId = alarmId, reason = DismissAlarm.Reason.CodeScanned)
                 _hint.value = null
                 // Clears "do not leave" at once, so closing the alarm screen isn't undone:
-                ringingGuard.stop()
+                ringingGuard.stopFor(alarmId)
                 ringingGuard.signalExternalStop(alarmId)
                 stopAlarmRinging(alarmId = alarmId)
             }

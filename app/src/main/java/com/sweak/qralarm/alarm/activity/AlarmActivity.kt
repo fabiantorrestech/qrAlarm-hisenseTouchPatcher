@@ -352,8 +352,9 @@ class AlarmActivity : FragmentActivity() {
         onRingingStopped: suspend () -> Unit = {}
     ) {
         isAlarmFinishing = true
-        // Clears "do not leave" at once, so it can't bring this screen back while it closes:
-        eInkRingingGuard.stop()
+        // Clears "do not leave" at once, so it can't bring this screen back while it closes
+        // (E-ink fork: only this alarm's, not those of an alarm that took over the ring):
+        eInkRingingGuard.stopFor(alarmId)
         val finishingAlarmId = alarmId // E-ink fork: see switchToAlarm.
         lifecycleScope.launch {
             stopAlarmRinging(alarmId = finishingAlarmId)
@@ -403,7 +404,7 @@ class AlarmActivity : FragmentActivity() {
     private fun finishSnoozedAlarm() {
         syncCoordinator.onLocalSnoozed(alarmId)
         isAlarmFinishing = true
-        eInkRingingGuard.stop()
+        eInkRingingGuard.stopFor(alarmId) // E-ink fork: only this alarm's guards.
         val snoozingAlarmId = alarmId // E-ink fork: see switchToAlarm.
         lifecycleScope.launch {
             stopAlarmRinging(alarmId = snoozingAlarmId)

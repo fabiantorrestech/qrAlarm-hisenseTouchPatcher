@@ -354,7 +354,7 @@ class SyncCoordinator @Inject constructor(
                         else -> return@withLock
                     }
                     currentRing.value = null
-                    ringingGuard.stop()
+                    ringingGuard.stopFor(ring.alarmId)
                     ringingGuard.signalExternalStop(ring.alarmId)
                     stopAlarmRinging(alarmId = ring.alarmId)
                     rememberEndedRing(ring)
