@@ -22,7 +22,7 @@ The beacon and headphone methods work hands-free: while a code-protected alarm r
 | Setting | What it does | Needs |
 |---|---|---|
 | Block volume down | Volume-down and mute are ignored and the volume is put back while it rings | nothing |
-| Keep ringer on | Raises the alarm volume to at least 70% and gets through "total silence" Do Not Disturb | DND access |
+| Keep ringer on | Raises the alarm volume to at least 70% and gets through "total silence" Do Not Disturb (Android 14 and older; Android 15+ no longer lets apps change it) | DND access |
 | Do not leave alarm | Home or app switching brings the alarm straight back | Accessibility service or "Display over other apps" |
 | Power-off guard | Closes the power menu while the alarm rings | Accessibility service |
 

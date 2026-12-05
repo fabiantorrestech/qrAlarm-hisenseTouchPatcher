@@ -46,6 +46,7 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.sweak.qralarm.core.designsystem.icon.QRAlarmIcons
 import com.sweak.qralarm.core.ui.compose_util.ObserveAsEvents
+import com.sweak.qralarm.eink.EInkFork
 import com.sweak.qralarm.eink.codesheet.CodeSheet
 import com.sweak.qralarm.eink.disarm.LocalHandsFreeHint
 
@@ -343,7 +344,8 @@ private fun NoSheetContent(
             textAlign = TextAlign.Center
         )
         Text(
-            text = "Generate and print one in Menu → E-ink device setup. " +
+            text = "Generate and print one in Menu → " +
+                    "${if (EInkFork.IS_EINK_DEVICE) "E-ink device setup" else "Device setup"}. " +
                     "Until then this alarm can be stopped without a code.",
             style = MaterialTheme.typography.bodyLarge,
             textAlign = TextAlign.Center

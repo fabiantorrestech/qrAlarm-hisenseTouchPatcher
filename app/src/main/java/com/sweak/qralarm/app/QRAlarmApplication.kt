@@ -15,6 +15,7 @@ import com.sweak.qralarm.eink.accessibility.AlarmScreenPresence
 import com.sweak.qralarm.eink.diag.AlarmEventLog
 import com.sweak.qralarm.eink.guard.AlarmGuard
 import com.sweak.qralarm.eink.guard.AlarmReconciler
+import com.sweak.qralarm.eink.ringing.EInkRingingGuard
 import com.sweak.qralarm.eink.settings.EInkSettingsRepository
 import com.sweak.qralarm.eink.shizuku.ShizukuGranter
 import com.sweak.qralarm.eink.ui.EInkMotion
@@ -52,6 +53,9 @@ class QRAlarmApplication : Application(), Configuration.Provider {
     @Inject
     lateinit var alarmReconciler: AlarmReconciler
 
+    @Inject
+    lateinit var eInkRingingGuard: EInkRingingGuard
+
     private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     override fun onCreate() {
@@ -70,6 +74,8 @@ class QRAlarmApplication : Application(), Configuration.Provider {
         startEInkGuard()
         // E-ink fork: re-arm alarms the firmware may have stripped while the app was stopped:
         reconcileAlarmsOnStart()
+        // E-ink fork: drop the Do Not Disturb rule older builds left on (Android 15+, binder call):
+        applicationScope.launch(Dispatchers.IO) { eInkRingingGuard.removeLeftoverImplicitDndRule() }
         // Phone <-> Touch sync (does nothing until paired):
         syncCoordinator.onAppStart()
     }
