@@ -1,6 +1,7 @@
 package com.sweak.qralarm.sync
 
 import android.os.Build
+import com.sweak.qralarm.BuildConfig
 import com.sweak.qralarm.core.domain.alarm.Alarm
 import com.sweak.qralarm.core.domain.alarm.AlarmsRepository
 import com.sweak.qralarm.core.domain.alarm.DEFAULT_CANCEL_LOCK_DURATION_IN_MINUTES
@@ -49,7 +50,8 @@ import javax.inject.Singleton
  * - Stopping or snoozing a ring on one stops / snoozes the same ring on the other (server long
  *   poll while ringing, plus a BLE advert for when there is no network).
  * - Linked alarms share their time, days and settings (through the server). How each device
- *   stops an alarm stays on that device (doc/adr/0002).
+ *   stops an alarm stays on that device (doc/adr/0002). Without a server, alarms set to the same
+ *   minute on both devices are linked, and only stop / snooze is shared (doc/adr/0004).
  * - Both devices use the same printed code sheet; it travels encrypted (doc/adr/0003).
  *
  * Safety: a sync message can only stop or snooze a ring that is already happening here, for the
@@ -72,10 +74,18 @@ class SyncCoordinator @Inject constructor(
     private val einkSettings: EInkSettingsRepository,
     private val clock: Clock
 ) {
-    data class LocalRing(val alarmId: Long, val syncId: String?, val startedAt: Long)
+    data class LocalRing(
+        val alarmId: Long,
+        val syncId: String?,
+        val startedAt: Long,
+        /** When this device's last stopped or snoozed ring of the same alarm started. */
+        val previousStartedAt: Long? = null
+    )
 
     data class Status(
         val isPaired: Boolean = false,
+        /** A saved pairing is ignored because a test build made it for a release one, or the reverse. */
+        val isPairingKindMismatch: Boolean = false,
         val groupId: String? = null,
         val serverUrl: String? = null,
         val lastServerContactAt: Long? = null,
@@ -114,6 +124,7 @@ class SyncCoordinator @Inject constructor(
                 store.state.collectLatest { state ->
                     _status.value = Status(
                         isPaired = state.pairing != null,
+                        isPairingKindMismatch = state.isPairingKindMismatch,
                         groupId = state.pairing?.groupId,
                         serverUrl = state.pairing?.serverUrl,
                         lastServerContactAt = state.lastServerContactAt,
@@ -154,7 +165,13 @@ class SyncCoordinator @Inject constructor(
         val job = scope.launch {
             val state = store.get()
             val pairing = state.pairing ?: return@launch
-            val ring = LocalRing(alarm.alarmId, state.links[alarm.alarmId], clock.millis())
+            val ringSyncId = ringSyncId(pairing, state, alarm)
+            val ring = LocalRing(
+                alarmId = alarm.alarmId,
+                syncId = ringSyncId,
+                startedAt = clock.millis(),
+                previousStartedAt = ringSyncId?.let { state.lastEndedRingStarts[it] }
+            )
             currentRing.value = ring
             val syncId = ring.syncId ?: return@launch
 
@@ -168,6 +185,34 @@ class SyncCoordinator @Inject constructor(
             launch { scanBleWhileRinging(pairing, syncId, ring) }
         }
         ringJob = job
+    }
+
+    /**
+     * With a server, the id the server sync gave the alarm (none yet means no sync for this ring).
+     * Without one, the alarm's time of day, so same-minute alarms match (doc/adr/0004).
+     */
+    private fun ringSyncId(pairing: SyncPairing, state: SyncState, alarm: Alarm): String? =
+        if (pairing.serverUrl == null) {
+            SyncProtocol.timeSyncId(alarm.alarmHourOfDay, alarm.alarmMinute)
+        } else {
+            state.links[alarm.alarmId]
+        }
+
+    /** Remembers when [ring] started, so messages about it can't stop its snooze or chain re-ring. */
+    private suspend fun rememberEndedRing(ring: LocalRing) {
+        val syncId = ring.syncId ?: return
+        val now = clock.millis()
+        try {
+            store.update { state ->
+                val starts = (state.lastEndedRingStarts + (syncId to ring.startedAt))
+                    .filterValues { now - it <= SyncProtocol.MAX_RING_EVENT_AGE_MILLIS }
+                state.copy(lastEndedRingStarts = starts)
+            }
+        } catch (exception: CancellationException) {
+            throw exception
+        } catch (_: Exception) {
+            // Only the window check is left then; never let this block a stop or a message.
+        }
     }
 
     /** Called by AlarmService when the ring stops for any reason. */
@@ -203,6 +248,8 @@ class SyncCoordinator @Inject constructor(
     ) {
         val syncId = ring.syncId ?: return
         scope.launch {
+            // First, so a failure below or the app being frozen can't lose the re-ring's protection:
+            rememberEndedRing(ring)
             val pairing = store.get().pairing ?: return@launch
             val event = newEvent(type, syncId, ring.startedAt).copy(
                 reason = reason,
@@ -216,6 +263,7 @@ class SyncCoordinator @Inject constructor(
 
     /** Wi-Fi may still be waking up next to a ringing alarm: keep trying for a few minutes. */
     private suspend fun postWithRetries(pairing: SyncPairing, event: SyncEvent) {
+        if (pairing.serverUrl == null) return // Bluetooth-only pairing: nothing to post to
         repeat(POST_ATTEMPTS) { attempt ->
             if (postQuietly(pairing, event)) return
             delay(if (attempt < 3) 2_000L else 10_000L)
@@ -245,9 +293,12 @@ class SyncCoordinator @Inject constructor(
     private suspend fun scanBleWhileRinging(pairing: SyncPairing, syncId: String, ring: LocalRing) {
         if (!ble.canScan()) return
         val tag = BlePacket.syncTag(syncId)
+        // Android pauses an app's scans after 5 starts in 30 s (the beacon scanner's too): back off.
+        var retryDelayMillis = BLE_SCAN_FIRST_RETRY_MILLIS
         while (currentCoroutineContext().isActive) {
             try {
                 ble.scan().collect { bytes ->
+                    retryDelayMillis = BLE_SCAN_FIRST_RETRY_MILLIS // the scan works
                     val packet = BlePacket.decode(pairing, bytes) ?: return@collect
                     if (packet.syncTag != tag) return@collect
                     val startedAt = packet.ringStartedMinute.toLong() * 60_000L
@@ -264,7 +315,8 @@ class SyncCoordinator @Inject constructor(
             } catch (exception: CancellationException) {
                 throw exception
             } catch (_: Exception) {
-                delay(5_000L)
+                delay(retryDelayMillis)
+                retryDelayMillis = (retryDelayMillis * 2).coerceAtMost(BLE_SCAN_MAX_RETRY_MILLIS)
             }
         }
     }
@@ -272,7 +324,7 @@ class SyncCoordinator @Inject constructor(
     /** Stops or snoozes the local ring if [event] is about the very same ring. */
     private suspend fun tryApplyToRing(event: SyncEvent) {
         val ring = currentRing.value ?: return
-        if (!SyncProtocol.appliesToLocalRing(event, ring.syncId, ring.startedAt)) return
+        if (!SyncProtocol.appliesToLocalRing(event, ring.syncId, ring.startedAt, ring.previousStartedAt)) return
 
         withContext(NonCancellable) {
             applyMutex.withLock {
@@ -305,6 +357,7 @@ class SyncCoordinator @Inject constructor(
                     ringingGuard.stop()
                     ringingGuard.signalExternalStop(ring.alarmId)
                     stopAlarmRinging(alarmId = ring.alarmId)
+                    rememberEndedRing(ring)
                 } finally {
                     applyingRemote -= ring.alarmId
                 }
@@ -542,16 +595,27 @@ class SyncCoordinator @Inject constructor(
 
     // ---------------------------------------------------------------- pairing
 
+    enum class JoinResult(val message: String) {
+        Joined("Paired."),
+        NotAPairingCode("That isn't a QRAlarm pairing code."),
+        TestCodeInRelease("That pairing code is from a test build; this app can't join it."),
+        ReleaseCodeInTest("This test build can only join a pairing code made by a test build.")
+    }
+
     suspend fun createPairing(serverUrl: String?): SyncPairing {
-        val pairing = SyncPairing.create(serverUrl)
+        val pairing = SyncPairing.create(serverUrl, isTest = BuildConfig.DEBUG)
         savePairing(pairing)
         return pairing
     }
 
-    suspend fun join(text: String): Boolean {
-        val pairing = SyncPairing.parse(text) ?: return false
+    /** Debug and release builds never join each other's pairings (see [SyncPairing.isTest]). */
+    suspend fun join(text: String): JoinResult {
+        val pairing = SyncPairing.parse(text) ?: return JoinResult.NotAPairingCode
+        if (pairing.isTest != BuildConfig.DEBUG) {
+            return if (pairing.isTest) JoinResult.TestCodeInRelease else JoinResult.ReleaseCodeInTest
+        }
         savePairing(pairing)
-        return true
+        return JoinResult.Joined
     }
 
     suspend fun setServerUrl(serverUrl: String?) {
@@ -662,6 +726,8 @@ class SyncCoordinator @Inject constructor(
         private const val CONFIG_DEBOUNCE_MILLIS = 3_000L
         private const val LONG_POLL_SECONDS = 20
         private const val BLE_ADVERT_MILLIS = 10 * 60 * 1000L
+        private const val BLE_SCAN_FIRST_RETRY_MILLIS = 5_000L
+        private const val BLE_SCAN_MAX_RETRY_MILLIS = 30_000L
         private const val POST_ATTEMPTS = 12
         private const val MAX_FETCH_PAGES = 20
     }

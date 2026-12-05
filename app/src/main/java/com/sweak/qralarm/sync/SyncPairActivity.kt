@@ -24,11 +24,18 @@ class SyncPairActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val link = intent?.dataString
         lifecycleScope.launch {
-            val joined = link != null && syncCoordinator.join(link)
+            val result = if (link != null) {
+                syncCoordinator.join(link)
+            } else {
+                SyncCoordinator.JoinResult.NotAPairingCode
+            }
             Toast.makeText(
                 this@SyncPairActivity,
-                if (joined) "Paired. Alarms will sync with your other device."
-                else "That isn't a QRAlarm pairing code.",
+                if (result == SyncCoordinator.JoinResult.Joined) {
+                    "Paired. Alarms will sync with your other device."
+                } else {
+                    result.message
+                },
                 Toast.LENGTH_LONG
             ).show()
             startActivity(

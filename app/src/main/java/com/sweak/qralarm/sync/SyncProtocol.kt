@@ -27,7 +27,12 @@ import kotlin.math.abs
 data class SyncPairing(
     val groupId: String,
     val key: ByteArray,
-    val serverUrl: String?
+    val serverUrl: String?,
+    /**
+     * Made by a debug build (the "twin"). Debug and release builds never share a pairing, so a
+     * test ring can't stop the owner's real alarm. Codes without the flag are release pairings.
+     */
+    val isTest: Boolean = false
 ) {
     fun toUri(): String = buildString {
         append("qralarmsync://pair?g=").append(groupId)
@@ -35,6 +40,7 @@ data class SyncPairing(
         if (!serverUrl.isNullOrBlank()) {
             append("&s=").append(URLEncoder.encode(serverUrl, "UTF-8"))
         }
+        if (isTest) append("&test=1")
     }
 
     /** Short tag that identifies the group in BLE adverts without revealing anything. */
@@ -42,15 +48,16 @@ data class SyncPairing(
 
     override fun equals(other: Any?): Boolean =
         other is SyncPairing && other.groupId == groupId && other.key.contentEquals(key) &&
-                other.serverUrl == serverUrl
+                other.serverUrl == serverUrl && other.isTest == isTest
 
     override fun hashCode(): Int = groupId.hashCode()
 
     companion object {
-        fun create(serverUrl: String?): SyncPairing = SyncPairing(
+        fun create(serverUrl: String?, isTest: Boolean = false): SyncPairing = SyncPairing(
             groupId = SyncCrypto.b64(SyncCrypto.randomBytes(9)),
             key = SyncCrypto.randomBytes(32),
-            serverUrl = serverUrl?.trim()?.takeIf { it.isNotEmpty() }
+            serverUrl = serverUrl?.trim()?.takeIf { it.isNotEmpty() },
+            isTest = isTest
         )
 
         /** Accepts the qralarmsync:// link, with or without surrounding whitespace. */
@@ -67,7 +74,7 @@ data class SyncPairing(
                 ?.takeIf { it.size == 32 } ?: return null
             val server = params["s"]?.let { URLDecoder.decode(it, "UTF-8") }
                 ?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
-            return SyncPairing(groupId, key, server)
+            return SyncPairing(groupId, key, server, isTest = params["test"] == "1")
         }
     }
 }
@@ -261,20 +268,40 @@ object SyncProtocol {
         "qralarmsync/v1\n$groupId\n$body".toByteArray()
 
     /**
+     * The shared id of a ring when the pairing has no server (doc/adr/0004): alarms set to the
+     * same minute on both devices count as one alarm. Snooze and chain re-rings keep their
+     * alarm's id. Built without String.format so both devices get the same ASCII digits whatever
+     * their locale. The "t" prefix keeps it apart from server-assigned UUIDs.
+     */
+    fun timeSyncId(alarmHourOfDay: Int, alarmMinute: Int): String =
+        "t" + alarmHourOfDay.toString().padStart(2, '0') + alarmMinute.toString().padStart(2, '0')
+
+    /**
      * The safety rule: a remote stop / snooze only applies to the ring happening here if both
      * rings belong to the same linked alarm and started within [SAME_RING_WINDOW_MILLIS]. A sync
      * message can never start, delay or skip a ring on its own.
+     *
+     * Snooze (from 2 min) and chain (from 3 min) re-rings start inside that window, and a BLE
+     * advert keeps going for minutes, so a message about the previous ring could also stop the
+     * re-ring. [previousLocalRingStartedAt] (when this device's last stopped or snoozed ring of
+     * the same alarm started) prevents that: the message must be nearer to this ring than to that one.
      */
     fun appliesToLocalRing(
         event: SyncEvent,
         localSyncId: String?,
-        localRingStartedAt: Long?
+        localRingStartedAt: Long?,
+        previousLocalRingStartedAt: Long? = null
     ): Boolean {
         if (!event.isRingEvent) return false
         if (localSyncId == null || localRingStartedAt == null) return false
         if (event.syncId != localSyncId) return false
         val remoteStartedAt = event.ringStartedAt ?: return false
-        return abs(remoteStartedAt - localRingStartedAt) <= SAME_RING_WINDOW_MILLIS
+        val distance = abs(remoteStartedAt - localRingStartedAt)
+        if (distance > SAME_RING_WINDOW_MILLIS) return false
+        if (previousLocalRingStartedAt != null &&
+            abs(remoteStartedAt - previousLocalRingStartedAt) < distance
+        ) return false
+        return true
     }
 }
 

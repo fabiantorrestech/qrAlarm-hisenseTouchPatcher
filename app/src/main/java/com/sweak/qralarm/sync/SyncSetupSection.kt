@@ -42,6 +42,7 @@ import androidx.lifecycle.viewModelScope
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.EncodeHintType
 import com.google.zxing.qrcode.QRCodeWriter
+import com.sweak.qralarm.BuildConfig
 import com.sweak.qralarm.core.ui.compose_util.OnResume
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -98,10 +99,8 @@ class SyncSetupViewModel @Inject constructor(
     }
 
     fun join(text: String) = busy {
-        val ok = coordinator.join(text)
-        _state.update {
-            it.copy(message = if (ok) "Paired." else "That isn't a QRAlarm pairing code.")
-        }
+        val result = coordinator.join(text)
+        _state.update { it.copy(message = result.message) }
         refresh()
     }
 
@@ -184,6 +183,17 @@ fun SyncSetupSection() {
 
             val status = state.status
             if (!status.isPaired) {
+                if (status.isPairingKindMismatch) {
+                    Text(
+                        if (BuildConfig.DEBUG) {
+                            "✗ The saved pairing is from a release build, so this test build ignores it."
+                        } else {
+                            "✗ The saved pairing is from a test build, so this app ignores it."
+                        },
+                        fontWeight = FontWeight.Bold
+                    )
+                    TextButton(onClick = viewModel::unpair, enabled = !state.isBusy) { Text("Unpair") }
+                }
                 Text("Not paired.", fontWeight = FontWeight.Bold)
                 Text("On ONE device (the Touch Lite is easiest): enter the server address if you have one, then tap Create pairing code. On the other device: scan it with the camera app, or paste it below.")
                 OutlinedTextField(
@@ -211,12 +221,13 @@ fun SyncSetupSection() {
                 ) { Text("Join with pasted code") }
             } else {
                 Text(
-                    "✓ Paired · group ${status.groupId?.take(6)} · ${status.linkedAlarms} alarms linked",
+                    "✓ Paired · group ${status.groupId?.take(6)}" +
+                            if (status.serverUrl != null) " · ${status.linkedAlarms} alarms linked" else "",
                     fontWeight = FontWeight.Bold
                 )
                 Text(
                     when {
-                        status.serverUrl == null -> "✗ No home server: ring stops sync over Bluetooth only, alarm settings don't sync."
+                        status.serverUrl == null -> "No home server: alarms set to the same minute on both devices are linked; only stop and snooze are shared, not settings."
                         status.lastServerError != null -> "✗ Server ${status.serverUrl}: ${status.lastServerError}"
                         status.lastServerContactAt != null -> "✓ Server ${status.serverUrl}, last contact " +
                                 DateUtils.getRelativeTimeSpanString(status.lastServerContactAt)
