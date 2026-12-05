@@ -27,7 +27,12 @@ import kotlin.math.abs
 data class SyncPairing(
     val groupId: String,
     val key: ByteArray,
-    val serverUrl: String?
+    val serverUrl: String?,
+    /**
+     * Made by a debug build (the "twin"). Debug and release builds never share a pairing, so a
+     * test ring can't stop the owner's real alarm. Codes without the flag are release pairings.
+     */
+    val isTest: Boolean = false
 ) {
     fun toUri(): String = buildString {
         append("qralarmsync://pair?g=").append(groupId)
@@ -35,6 +40,7 @@ data class SyncPairing(
         if (!serverUrl.isNullOrBlank()) {
             append("&s=").append(URLEncoder.encode(serverUrl, "UTF-8"))
         }
+        if (isTest) append("&test=1")
     }
 
     /** Short tag that identifies the group in BLE adverts without revealing anything. */
@@ -42,15 +48,16 @@ data class SyncPairing(
 
     override fun equals(other: Any?): Boolean =
         other is SyncPairing && other.groupId == groupId && other.key.contentEquals(key) &&
-                other.serverUrl == serverUrl
+                other.serverUrl == serverUrl && other.isTest == isTest
 
     override fun hashCode(): Int = groupId.hashCode()
 
     companion object {
-        fun create(serverUrl: String?): SyncPairing = SyncPairing(
+        fun create(serverUrl: String?, isTest: Boolean = false): SyncPairing = SyncPairing(
             groupId = SyncCrypto.b64(SyncCrypto.randomBytes(9)),
             key = SyncCrypto.randomBytes(32),
-            serverUrl = serverUrl?.trim()?.takeIf { it.isNotEmpty() }
+            serverUrl = serverUrl?.trim()?.takeIf { it.isNotEmpty() },
+            isTest = isTest
         )
 
         /** Accepts the qralarmsync:// link, with or without surrounding whitespace. */
@@ -67,7 +74,7 @@ data class SyncPairing(
                 ?.takeIf { it.size == 32 } ?: return null
             val server = params["s"]?.let { URLDecoder.decode(it, "UTF-8") }
                 ?.takeIf { it.startsWith("http://") || it.startsWith("https://") }
-            return SyncPairing(groupId, key, server)
+            return SyncPairing(groupId, key, server, isTest = params["test"] == "1")
         }
     }
 }

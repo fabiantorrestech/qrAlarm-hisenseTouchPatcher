@@ -1,6 +1,7 @@
 package com.sweak.qralarm.sync
 
 import android.os.Build
+import com.sweak.qralarm.BuildConfig
 import com.sweak.qralarm.core.domain.alarm.Alarm
 import com.sweak.qralarm.core.domain.alarm.AlarmsRepository
 import com.sweak.qralarm.core.domain.alarm.DEFAULT_CANCEL_LOCK_DURATION_IN_MINUTES
@@ -244,6 +245,8 @@ class SyncCoordinator @Inject constructor(
     ) {
         val syncId = ring.syncId ?: return
         scope.launch {
+            // First, so a failure below or the app being frozen can't lose the re-ring's protection:
+            rememberEndedRing(ring)
             val pairing = store.get().pairing ?: return@launch
             val event = newEvent(type, syncId, ring.startedAt).copy(
                 reason = reason,
@@ -251,7 +254,6 @@ class SyncCoordinator @Inject constructor(
             )
             store.markHandled(event.id)
             BlePacket.encode(pairing, event)?.let { ble.advertise(it, BLE_ADVERT_MILLIS) }
-            rememberEndedRing(ring)
             postWithRetries(pairing, event)
         }
     }
@@ -288,9 +290,12 @@ class SyncCoordinator @Inject constructor(
     private suspend fun scanBleWhileRinging(pairing: SyncPairing, syncId: String, ring: LocalRing) {
         if (!ble.canScan()) return
         val tag = BlePacket.syncTag(syncId)
+        // Android pauses an app's scans after 5 starts in 30 s (the beacon scanner's too): back off.
+        var retryDelayMillis = BLE_SCAN_FIRST_RETRY_MILLIS
         while (currentCoroutineContext().isActive) {
             try {
                 ble.scan().collect { bytes ->
+                    retryDelayMillis = BLE_SCAN_FIRST_RETRY_MILLIS // the scan works
                     val packet = BlePacket.decode(pairing, bytes) ?: return@collect
                     if (packet.syncTag != tag) return@collect
                     val startedAt = packet.ringStartedMinute.toLong() * 60_000L
@@ -307,7 +312,8 @@ class SyncCoordinator @Inject constructor(
             } catch (exception: CancellationException) {
                 throw exception
             } catch (_: Exception) {
-                delay(5_000L)
+                delay(retryDelayMillis)
+                retryDelayMillis = (retryDelayMillis * 2).coerceAtMost(BLE_SCAN_MAX_RETRY_MILLIS)
             }
         }
     }
@@ -586,16 +592,27 @@ class SyncCoordinator @Inject constructor(
 
     // ---------------------------------------------------------------- pairing
 
+    enum class JoinResult(val message: String) {
+        Joined("Paired."),
+        NotAPairingCode("That isn't a QRAlarm pairing code."),
+        TestCodeInRelease("That pairing code is from a test build; this app can't join it."),
+        ReleaseCodeInTest("This test build can only join a pairing code made by a test build.")
+    }
+
     suspend fun createPairing(serverUrl: String?): SyncPairing {
-        val pairing = SyncPairing.create(serverUrl)
+        val pairing = SyncPairing.create(serverUrl, isTest = BuildConfig.DEBUG)
         savePairing(pairing)
         return pairing
     }
 
-    suspend fun join(text: String): Boolean {
-        val pairing = SyncPairing.parse(text) ?: return false
+    /** Debug and release builds never join each other's pairings (see [SyncPairing.isTest]). */
+    suspend fun join(text: String): JoinResult {
+        val pairing = SyncPairing.parse(text) ?: return JoinResult.NotAPairingCode
+        if (pairing.isTest != BuildConfig.DEBUG) {
+            return if (pairing.isTest) JoinResult.TestCodeInRelease else JoinResult.ReleaseCodeInTest
+        }
         savePairing(pairing)
-        return true
+        return JoinResult.Joined
     }
 
     suspend fun setServerUrl(serverUrl: String?) {
@@ -706,6 +723,8 @@ class SyncCoordinator @Inject constructor(
         private const val CONFIG_DEBOUNCE_MILLIS = 3_000L
         private const val LONG_POLL_SECONDS = 20
         private const val BLE_ADVERT_MILLIS = 10 * 60 * 1000L
+        private const val BLE_SCAN_FIRST_RETRY_MILLIS = 5_000L
+        private const val BLE_SCAN_MAX_RETRY_MILLIS = 30_000L
         private const val POST_ATTEMPTS = 12
         private const val MAX_FETCH_PAGES = 20
     }

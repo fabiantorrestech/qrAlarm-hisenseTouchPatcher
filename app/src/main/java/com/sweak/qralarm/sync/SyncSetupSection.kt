@@ -98,10 +98,8 @@ class SyncSetupViewModel @Inject constructor(
     }
 
     fun join(text: String) = busy {
-        val ok = coordinator.join(text)
-        _state.update {
-            it.copy(message = if (ok) "Paired." else "That isn't a QRAlarm pairing code.")
-        }
+        val result = coordinator.join(text)
+        _state.update { it.copy(message = result.message) }
         refresh()
     }
 
