@@ -22,7 +22,7 @@ The beacon and headphone methods work hands-free: while a code-protected alarm r
 | Setting | What it does | Needs |
 |---|---|---|
 | Block volume down | Volume-down and mute are ignored and the volume is put back while it rings | nothing |
-| Keep ringer on | Raises the alarm volume to at least 70% and gets through "total silence" Do Not Disturb | DND access |
+| Keep ringer on | Raises the alarm volume to at least 70% and gets through "total silence" Do Not Disturb (Android 14 and older; Android 15+ no longer lets apps change it) | DND access |
 | Do not leave alarm | Home or app switching brings the alarm straight back | Accessibility service or "Display over other apps" |
 | Power-off guard | Closes the power menu while the alarm rings | Accessibility service |
 
@@ -66,6 +66,7 @@ Without a home server, alarms set to the same minute on both devices count as li
 Safety rules:
 - A sync message can only **stop or snooze a ring that is already happening** for the same linked alarm, started within 3 minutes (and nearer to it than to this device's previous ring of that alarm, so a snooze or chain re-ring isn't stopped by the message about the ring before it). It can never prevent, delay or skip a ring.
 - If sync fails, both alarms simply ring.
+- A silent test ring in a release build (adb silent test mode) is left out of sync both ways, so testing can't stop a real alarm on the other device. The debug twin syncs only with other test builds.
 - Messages are signed (HMAC-SHA256) with a key from pairing, so the server and other Bluetooth devices can't forge them.
 
 Set up:

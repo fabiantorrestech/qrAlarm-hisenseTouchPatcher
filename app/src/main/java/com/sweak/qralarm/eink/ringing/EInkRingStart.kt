@@ -31,6 +31,10 @@ class EInkRingStart @Inject constructor(
         return true
     }
 
+    /** When a resumed ring first started (before the process died), for sync; null otherwise. */
+    fun resumedRingStartedAt(alarmId: Long, isResume: Boolean): Long? =
+        if (isResume) ringResume.originalRingStartedAt(alarmId) else null
+
     fun afterRingBegan(alarmId: Long, isSnoozeAlarm: Boolean?, isSilent: Boolean, isResume: Boolean) {
         ringResume.onRingStarted(alarmId, isSnoozeAlarm, isSilent, isResume)
     }

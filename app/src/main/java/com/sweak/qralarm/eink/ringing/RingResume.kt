@@ -248,6 +248,15 @@ class RingResume @Inject constructor(
     }
 
     /**
+     * When the ring now being resumed for [alarmId] first started, from its marker; null if there
+     * is no marker for it. Sync measures its same-ring window from this (SyncCoordinator).
+     */
+    fun originalRingStartedAt(alarmId: Long): Long? =
+        RingInProgressMarker.read(context)
+            ?.takeIf { it.alarmId == alarmId && it.startedAtMillis > 0L }
+            ?.startedAtMillis
+
+    /**
      * AlarmService, right after a ring began: writes the marker. A resumed ring keeps its own
      * marker, and the fallback alarm clock, if one was set, is no longer needed.
      */
