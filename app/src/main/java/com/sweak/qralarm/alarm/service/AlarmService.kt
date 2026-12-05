@@ -73,7 +73,7 @@ class AlarmService : Service() {
     // E-ink fork: an early delivery re-arms its alarm instead of advancing it:
     @Inject
     lateinit var earlyDeliveryRearm: EarlyDeliveryRearm
-    // E-ink fork: finishes off a ring that another alarm took over:
+    // E-ink fork: finishes off a ring that another alarm took over, and rings it again later:
     @Inject
     lateinit var ringTakeover: RingTakeover
 
@@ -167,11 +167,13 @@ class AlarmService : Service() {
             // E-ink fork: sync matches a resumed ring by its original start:
             resumedRingStartedAt = eInkRingStart.resumedRingStartedAt(alarmId, isResume)
         )
+        // E-ink fork: the ring this one took over is owed a re-ring, before its marker is replaced:
+        ringTakeover.onRingBegan(replacedAlarmId = replacedAlarmId, newAlarmId = alarmId)
         // E-ink fork: crash-safe "ring in progress" marker, on disk before anything else:
         eInkRingStart.afterRingBegan(alarmId, isSnoozeAlarm, ringingSession?.isSilentTest == true, isResume)
 
         startAlarmRinging(alarmId = alarmId, isSnoozeAlarm = isSnoozeAlarm)
-        // E-ink fork: the ring this one took over: running flag and resume marker cleared:
+        // E-ink fork: the ring this one took over: running flag cleared:
         ringTakeover.onRingReplaced(replacedAlarmId = replacedAlarmId, newAlarmId = alarmId)
     }
 
@@ -233,6 +235,7 @@ class AlarmService : Service() {
     }
 
     private fun stopRinging() {
+        val endedAlarmId = ringingSession?.alarm?.alarmId // E-ink fork: see onRingEnded below.
         // E-ink fork: diagnostics event log:
         AlarmEventLog.log(this, "RING_STOP", "id=${ringingSession?.alarm?.alarmId ?: "none"} by=stopRinging")
         handsFreeDisarmRunner.stop()
@@ -241,6 +244,8 @@ class AlarmService : Service() {
         ringingSession?.stop()
         ringingSession = null
         alarmServiceRingingState.onRingingStopped()
+        // E-ink fork: alarms this ring took over ring again (eink/ringing/OwedRingRearm.kt):
+        ringTakeover.onRingEnded(endedAlarmId)
 
         stopSelfIfIdle()
     }
@@ -280,6 +285,7 @@ class AlarmService : Service() {
     }
 
     override fun onDestroy() {
+        val endedAlarmId = ringingSession?.alarm?.alarmId // E-ink fork: see onRingEnded below.
         // E-ink fork: diagnostics event log:
         AlarmEventLog.log(this, "RING_STOP", "id=${ringingSession?.alarm?.alarmId ?: "none"} by=onDestroy")
         handsFreeDisarmRunner.stop()
@@ -288,6 +294,8 @@ class AlarmService : Service() {
         ringingSession?.stop()
         ringingSession = null
         alarmServiceRingingState.onRingingStopped()
+        // E-ink fork: alarms this ring took over ring again (eink/ringing/OwedRingRearm.kt):
+        ringTakeover.onRingEnded(endedAlarmId)
 
         serviceScope.cancel()
 

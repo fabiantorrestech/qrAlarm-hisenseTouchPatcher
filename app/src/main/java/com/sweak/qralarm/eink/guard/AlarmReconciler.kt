@@ -7,6 +7,7 @@ import com.sweak.qralarm.core.domain.alarm.AlarmScheduler
 import com.sweak.qralarm.core.domain.alarm.AlarmsRepository
 import com.sweak.qralarm.core.domain.alarm.RescheduleAlarms
 import com.sweak.qralarm.eink.diag.AlarmEventLog
+import com.sweak.qralarm.eink.ringing.OwedRingRearm
 import com.sweak.qralarm.eink.ringing.RingResume
 import com.sweak.qralarm.eink.ringing.RunningFlagCheck
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -33,7 +34,8 @@ import javax.inject.Singleton
  * delete or snooze can't be overwritten with a time read before it.
  *
  * Before that, a ring the process died in the middle of is rung again ([RingResume]): its alarm's
- * next time has already moved on, so looking at next times alone would lose it silently.
+ * next time has already moved on, so looking at next times alone would lose it silently. Then,
+ * if nothing rings, alarms still owed a re-ring after a takeover are armed ([OwedRingRearm]).
  */
 @Singleton
 class AlarmReconciler @Inject constructor(
@@ -44,6 +46,7 @@ class AlarmReconciler @Inject constructor(
     private val alarmScheduleLock: AlarmScheduleLock,
     private val ringResume: RingResume,
     private val runningFlagCheck: RunningFlagCheck,
+    private val owedRingRearm: OwedRingRearm,
     private val clock: Clock
 ) {
     // One reconcile at a time; a second caller waits for the first to finish, then runs.
@@ -65,6 +68,19 @@ class AlarmReconciler @Inject constructor(
             throw exception
         } catch (exception: Exception) {
             Log.w(TAG, "Couldn't check for a ring to resume", exception)
+        }
+
+        // Alarms owed a re-ring whose arming was lost (the process died right after the ring
+        // that took them over ended, or that ring's resume was just dropped). Not while a ring
+        // is being resumed: its end arms them.
+        if (resumedAlarmId == null) {
+            try {
+                owedRingRearm.armOwedIfIdle(trigger = "reconcile_$reason")
+            } catch (exception: CancellationException) {
+                throw exception
+            } catch (exception: Exception) {
+                Log.w(TAG, "Couldn't arm owed re-rings", exception)
+            }
         }
 
         alarmsRepository.getAllAlarms().first().forEach { listedAlarm ->
